@@ -56,6 +56,7 @@ const MIN_QR_MODULE_MM = 0.33;
 const MIN_BAR_H_MM = 5;
 
 const DEFAULT_TEMPLATES = [
+  { name: 'A4 QR stickers — 48.5 × 55 mm (20 per sheet, 4 × 5)', layout: 'a4', width_mm: 48.5, height_mm: 55, cols: 4, rows: 5, margin_top_mm: 6, margin_left_mm: 4.25, gap_x_mm: 2.5, gap_y_mm: 2.5, dpi: 600 },
   { name: 'A4 sheet — 63.5 × 38.1 mm (21 per sheet)', layout: 'a4', width_mm: 63.5, height_mm: 38.1, cols: 3, rows: 7, margin_top_mm: 15.15, margin_left_mm: 7.2, gap_x_mm: 2.5, gap_y_mm: 0, dpi: 600 },
   { name: 'A4 sheet — 99.1 × 38.1 mm (14 per sheet)', layout: 'a4', width_mm: 99.1, height_mm: 38.1, cols: 2, rows: 7, margin_top_mm: 15.15, margin_left_mm: 4.65, gap_x_mm: 2.5, gap_y_mm: 0, dpi: 600 },
   { name: 'A4 sheet — 38.1 × 21.2 mm (65 per sheet, QR recommended)', layout: 'a4', width_mm: 38.1, height_mm: 21.2, cols: 5, rows: 13, margin_top_mm: 10.7, margin_left_mm: 4.65, gap_x_mm: 2.5, gap_y_mm: 0, dpi: 600 },
@@ -95,6 +96,7 @@ async function labelData(db, { type, id }, opts, baseUrl, businessName) {
 /** Lay out one label. Returns primitives in mm (origin top-left) plus print-size checks. */
 function layoutLabel(data, tpl, opts = {}) {
   const content = opts.content || 'both';     // 'barcode' | 'qr' | 'both'
+  if (content === 'qr' && tpl.height_mm >= tpl.width_mm * 0.9) return layoutStacked(data, tpl);
   const w = tpl.width_mm, h = tpl.height_mm;
   const dpmm = tpl.dpi / 25.4;
   const snap = (mm) => Math.round(mm * dpmm) / dpmm;
@@ -179,6 +181,57 @@ function layoutLabel(data, tpl, opts = {}) {
     const n = l.lines || 1;
     items.push({ t: 'text', x: pad, y, w: leftW, size: +l.size.toFixed(2), bold: !!l.bold, brand: !!l.brand, text: l.text, lines: n, key: l.key });
     y += height(l, n);
+  }
+  return { w, h, items, checks };
+}
+
+/**
+ * Tall sticker (e.g. 4 × 5 on A4): shop name on top, a large QR in the middle,
+ * then name, SKU / piece ID and price, all centred.
+ */
+function layoutStacked(data, tpl) {
+  const w = tpl.width_mm, h = tpl.height_mm;
+  const dpmm = tpl.dpi / 25.4;
+  const snap = (mm) => Math.round(mm * dpmm) / dpmm;
+  const pad = Math.max(1.5, Math.min(w, h) * 0.05);
+  const innerW = w - 2 * pad, innerH = h - 2 * pad;
+  const items = [];
+  const checks = { warnings: [] };
+  const scale = Math.min(1.25, Math.max(0.75, w / 45));
+  const lh = (size, n = 1) => size * PT_MM * 1.22 * n;
+  const top = { text: data.business.toUpperCase(), size: 5.5 * scale, bold: true, brand: true };
+  const below = [
+    { key: 'name', text: data.name, size: 7.5 * scale, bold: true, lines: 2 },
+    { key: 'sku', text: data.piece_code ? `${data.sku} · ${data.piece_code}` : `SKU ${data.sku}`, size: 6 * scale, bold: !!data.piece_code },
+    data.price != null ? { key: 'price', text: fmtPrice(data.price), size: 9 * scale, bold: true } : null,
+  ].filter(Boolean);
+  const gap = 2;   // white space between the QR and the text (quiet zone)
+  const textH = lh(top.size) + below.reduce((s, l) => s + lh(l.size, l.lines || 1), 0) + 2 * gap;
+  const qr = makeQr(data.qr);
+  const n = qr.modules.size;
+  const maxSize = Math.min(innerW, innerH - textH);
+  const modDots = Math.floor((maxSize * dpmm) / n);
+  const mod = modDots / dpmm, size = mod * n;
+  let y = pad;
+  items.push({ t: 'text', x: pad, y, w: innerW, size: +top.size.toFixed(2), bold: true, brand: true, text: top.text, lines: 1, align: 'center', key: 'business' });
+  y += lh(top.size) + gap;
+  const x0 = snap(pad + (innerW - size) / 2), y0 = snap(y);
+  for (let r = 0; r < n; r++) {
+    for (let c = 0; c < n; c++) {
+      if (!qr.modules.data[r * n + c]) continue;
+      let run = 1;
+      while (c + run < n && qr.modules.data[r * n + c + run]) run++;
+      items.push({ t: 'rect', x: x0 + c * mod, y: y0 + r * mod, w: run * mod, h: mod, qr: true });
+      c += run - 1;
+    }
+  }
+  checks.qr = { modules: n, module_mm: +mod.toFixed(3), module_dots: modDots, size_mm: +size.toFixed(2), x: x0, y: y0 };
+  if (modDots < 2 || mod < MIN_QR_MODULE_MM) checks.warnings.push(`QR modules are ${mod.toFixed(2)} mm — too small for reliable phone scanning; use a larger label`);
+  y = y0 + size + gap;
+  for (const l of below) {
+    const k = l.lines || 1;
+    items.push({ t: 'text', x: pad, y, w: innerW, size: +l.size.toFixed(2), bold: !!l.bold, text: l.text, lines: k, align: 'center', key: l.key });
+    y += lh(l.size, k);
   }
   return { w, h, items, checks };
 }

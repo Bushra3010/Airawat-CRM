@@ -6,14 +6,15 @@ const inv = require('./inventory');
 const catalog = require('./catalog');
 const pub = require('./public');
 const labels = require('./labels');
+const sales = require('./sales');
 const storage = require('./storage');
 const { nextCode, newToken, normaliseMfrBarcode, assertCodeFree, parseYouTube } = require('./codes');
 
 // ---------------- Auth ----------------
 const ROLE_PERMS = {
   admin: ['*'],
-  manager: ['view', 'view_cost', 'reserve', 'quote', 'receive', 'transfer', 'dispatch', 'count', 'adjust', 'return', 'labels', 'manage_products', 'manage_settings', 'enquiry'],
-  sales: ['view', 'reserve', 'quote', 'enquiry', 'labels'],
+  manager: ['view', 'view_cost', 'reserve', 'quote', 'receive', 'transfer', 'dispatch', 'count', 'adjust', 'return', 'labels', 'manage_products', 'manage_settings', 'enquiry', 'invoice'],
+  sales: ['view', 'reserve', 'quote', 'enquiry', 'labels', 'invoice'],
   storekeeper: ['view', 'receive', 'transfer', 'dispatch', 'count', 'adjust', 'return', 'labels', 'enquiry'],
 };
 const can = (user, perm) => !!user && (ROLE_PERMS[user.role].includes('*') || ROLE_PERMS[user.role].includes(perm));
@@ -265,7 +266,8 @@ function createApp({ db, uploadDir = path.join(__dirname, '..', 'data', 'uploads
 
   // ---------- Product admin ----------
   const PRODUCT_FIELDS = ['sku', 'parent_id', 'variant_label', 'name', 'category', 'material', 'finish', 'length_cm', 'width_cm', 'height_cm', 'description', 'care', 'short_specs',
-    'selling_price', 'cost_price', 'vendor', 'internal_notes', 'tracking', 'made_to_order', 'lead_time_days', 'mfr_barcode', 'public_enabled', 'public_show_price', 'active'];
+    'selling_price', 'cost_price', 'vendor', 'internal_notes', 'tracking', 'made_to_order', 'lead_time_days', 'mfr_barcode', 'public_enabled', 'public_show_price', 'active',
+    'hsn', 'gst_rate', 'low_stock_at'];
   async function cleanProduct(body, existing) {
     const out = {};
     for (const k of PRODUCT_FIELDS) if (k in body) out[k] = body[k] === '' ? null : body[k];
@@ -658,6 +660,23 @@ function createApp({ db, uploadDir = path.join(__dirname, '..', 'data', 'uploads
     return quotationView(db, id);
   }));
 
+  // ---------- Simple overview, invoices ----------
+  api.get('/dashboard', need('view'), wrap((req) => sales.dashboard(db, req.query)));
+  api.get('/inventory', need('view'), wrap((req) => sales.inventory(db, req.query)));
+  api.get('/invoices', need('invoice'), wrap((req) => sales.listInvoices(db, req.query)));
+  api.post('/invoices', need('invoice'), wrap(async (req) => ({ id: await sales.createInvoice(db, req.body, uid(req)) })));
+  api.get('/invoices/:id', need('invoice'), wrap((req) => sales.invoiceView(db, Number(req.params.id))));
+  api.put('/invoices/:id', need('invoice'), wrap(async (req) => { await sales.updateInvoice(db, Number(req.params.id), req.body); return sales.invoiceView(db, Number(req.params.id)); }));
+  api.post('/invoices/:id/issue', need('invoice'), confirmed, wrap(async (req) => { await sales.issueInvoice(db, Number(req.params.id), uid(req)); return sales.invoiceView(db, Number(req.params.id)); }));
+  api.post('/invoices/:id/cancel', need('invoice'), confirmed, wrap((req) => sales.cancelInvoice(db, Number(req.params.id), uid(req))));
+  api.post('/quotations/:id/invoice', need('invoice'), wrap(async (req) => ({ id: await sales.invoiceFromQuotation(db, Number(req.params.id), req.body.kind === 'simple' ? 'simple' : 'gst', uid(req)) })));
+  api.patch('/quotations/:id', need('quote'), wrap(async (req) => {
+    await editableQuote(Number(req.params.id));
+    const keys = ['customer_name', 'customer_phone', 'customer_address', 'customer_gstin', 'customer_state'].filter((k) => k in req.body);
+    if (keys.length) await db.query(`UPDATE quotations SET ${keys.map((k, i) => `${k} = $${i + 1}`).join(', ')} WHERE id = $${keys.length + 1}`, [...keys.map((k) => String(req.body[k] || '').trim().slice(0, 500) || null), Number(req.params.id)]);
+    return { ok: true };
+  }));
+
   // ---------- Labels ----------
   const MAX_LABELS = Number(process.env.MAX_LABELS_PER_BATCH || (process.env.NETLIFY ? 600 : 2000));
   api.get('/label-templates', need('labels'), wrap(() => db.query('SELECT * FROM label_templates ORDER BY id')));
@@ -718,7 +737,8 @@ function createApp({ db, uploadDir = path.join(__dirname, '..', 'data', 'uploads
   }));
 
   // ---------- Settings ----------
-  const SETTING_KEYS = ['business_name', 'public_pages_enabled', 'public_show_prices', 'public_show_expected_date', 'public_base_url', 'showroom_contact', 'availability_wording', 'currency'];
+  const SETTING_KEYS = ['business_name', 'public_pages_enabled', 'public_show_prices', 'public_show_expected_date', 'public_base_url', 'showroom_contact', 'availability_wording', 'currency',
+    'business_address', 'business_phone', 'business_gstin', 'business_state', 'invoice_terms', 'bank_details', 'prices_include_gst', 'default_gst_rate', 'low_stock_level'];
   api.get('/settings', need('view'), wrap(async () => {
     const s = Object.fromEntries((await db.query('SELECT key, value FROM settings')).map((r) => [r.key, r.value]));
     return { ...s, availability_wording: (await pub.settings(db)).wording };

@@ -11,20 +11,22 @@
 </head>
 <body>
   <header class="top">
-    <a href="#/find" class="brand"><img src="/mark.png" alt=""><span>AIRAWAT <b>SHOWROOM</b></span></a>
+    <a href="#/home" class="brand"><img src="/mark.png" alt=""><span>AIRAWAT <b>SHOWROOM</b></span></a>
     <div id="custbar" class="custbar" hidden></div>
     <div class="who" id="who"></div>
+    <a href="#/scan" class="topbtn" id="scanbtn" hidden aria-label="Scan QR or barcode" title="Scan QR / barcode">▣</a>
   </header>
   <nav class="tabs" id="tabs" hidden>
-    <a href="#/find" data-tab="find"><span class="ic">⌕</span>Find</a>
-    <a href="#/scan" data-tab="scan"><span class="ic">▣</span>Scan</a>
-    <a href="#/shortlists" data-tab="shortlists"><span class="ic">♡</span>Shortlists</a>
-    <a href="#/stock" data-tab="stock"><span class="ic">⇄</span>Stock</a>
+    <a href="#/home" data-tab="home"><span class="ic">⌂</span>Home</a>
+    <a href="#/products" data-tab="products"><span class="ic">▤</span>Products</a>
+    <a href="#/stock" data-tab="stock"><span class="ic">⇅</span>Stock</a>
+    <a href="#/sales" data-tab="sales"><span class="ic">₹</span>Sales</a>
     <a href="#/more" data-tab="more"><span class="ic">≡</span>More</a>
   </nav>
   <main id="view" tabindex="-1"></main>
   <div id="sheet" class="sheet" hidden><div class="sheet-bg" data-close></div><div class="sheet-body" role="dialog" aria-modal="true"></div></div>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
   <script src="/app.js"></script>
+  <script src="/simple.js"></script>
 </body>
 </html>

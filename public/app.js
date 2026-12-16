@@ -97,9 +97,11 @@ async function router() {
   $('#tabs').hidden = !ME;
   $('#who').innerHTML = ME ? `${esc(ME.name)}` : '';
   renderCustbar();
-  const tab = { product: 'find', piece: 'find', shortlist: 'shortlists', ledger: 'stock' }[name] || name;
-  $$('#tabs a').forEach((a) => a.classList.toggle('on', a.dataset.tab === tab || (a.dataset.tab === 'more' && ['quotations', 'quotation', 'labels', 'enquiries', 'edit', 'settings', 'users', 'locations', 'password'].includes(name))));
-  const fn = routes[name] || routes.find;
+  $('#scanbtn').hidden = !ME;
+  if (ME) $('[data-tab=sales]').hidden = !(can('invoice') || can('quote'));
+  const tab = { product: 'products', piece: 'products', edit: 'products', find: 'products', ledger: 'stock', invoice: 'sales', 'quote-new': 'sales', quotation: 'sales', quotations: 'sales', shortlists: 'sales', shortlist: 'sales' }[name] || name;
+  $$('#tabs a').forEach((a) => a.classList.toggle('on', a.dataset.tab === tab || (a.dataset.tab === 'more' && !['home', 'products', 'stock', 'sales'].includes(tab))));
+  const fn = routes[name] || routes.home;
   view.innerHTML = '<p class="muted">Loading…</p>';
   try { await fn(arg, params); } catch (e) { if (ME) view.innerHTML = `<div class="notice bad">${esc(e.message)}</div>`; }
   window.scrollTo(0, 0);
@@ -119,7 +121,7 @@ route('login', () => {
     try {
       await api('/login', { method: 'POST', body: formData(e.target) });
       ME = await api('/me'); LOCS = await api('/locations');
-      location.hash = '#/find';
+      location.hash = '#/home';
     } catch (err) { $('#lerr').textContent = err.message; }
   };
 });
@@ -336,7 +338,7 @@ function bindVideos(root) {
 
 // ---------------- product detail ----------------
 function galleryHtml(photos, pieceView) {
-  if (!photos.length) return `<div class="gallery"><figure><img src="/mark.png" alt=""></figure></div>`;
+  if (!photos.length) return `<div class="nophoto"><img src="/mark.png" alt=""><span class="small muted">No photo yet${can('manage_products') ? ' — add one from <b>Edit</b>' : ''}</span></div>`;
   return `<div class="gallery">${photos.map((ph) => `<figure><img src="${esc(ph.url)}" alt="" loading="lazy">${pieceView ? `<figcaption>${ph.exact_piece ? 'This exact piece' : 'Same design'}</figcaption>` : ''}${!ph.is_public ? '<figcaption style="left:auto;right:8px">Internal</figcaption>' : ''}</figure>`).join('')}</div>${photos.length > 1 ? `<div class="small muted">${photos.length} photos — swipe</div>` : ''}`;
 }
 
@@ -347,8 +349,11 @@ function costHtml(price, cost) {
 }
 
 route('product', async (id, params) => {
-  const p = await api('/products/' + id);
+  const [p, moves] = await Promise.all([api('/products/' + id), api('/ledger?product_id=' + Number(id))]);
   const a = p.availability, t = a.totals;
+  const sold = Math.max(0, moves.reduce((n, m) => n + (m.movement === 'dispatch' || m.movement === 'return' ? -m.qty : 0), 0));
+  const row = { id: p.id, name: p.name, variant_label: p.variant_label, sku: p.sku, tracking: p.tracking, available: t.available, in_stock: t.physical, price: p.selling_price };
+  const hist = moves.filter((m) => ['receive', 'dispatch', 'return', 'count_adjust'].includes(m.movement)).slice(0, 10);
   const locRows = a.byLocation.map((l) => `<tr><td><b>${esc(l.location)}</b><div class="small muted">${esc(l.type)}</div></td><td>${esc(l.racks.join(', ') || '—')}</td>
       <td class="n"><b class="check-ok">${l.available}</b></td><td class="n">${l.reserved}</td><td class="n">${l.display}${l.display_for_sale ? ` <span class="small muted">+${l.display_for_sale} for sale</span>` : ''}</td><td class="n">${l.damaged}</td><td class="n">${l.physical}</td></tr>`).join('');
   const pieces = p.pieces.map((pc) => `<a class="item" href="#/piece/${pc.id}"><img src="${photo(pc.photo)}" alt="">
@@ -367,19 +372,19 @@ route('product', async (id, params) => {
     ${costHtml(p.selling_price, p.cost_price)}
     ${a.expected ? `<div class="notice info">Expected availability: <b>${esc(a.expected.date)}</b> (${a.expected.source === 'made_to_order' ? `made to order, ~${a.expected.lead_time_days} days` : `incoming ${esc(a.expected.source)}, ${a.expected.qty} pcs`})</div>` : ''}
     ${t.display && !t.available ? '<div class="notice">Only showroom display stock — not for sale unless released for sale.</div>' : ''}
-    <div class="kpis"><div class="kpi av"><b>${t.available}</b><span>Available now</span></div><div class="kpi"><b>${t.reserved}</b><span>Reserved</span></div><div class="kpi"><b>${t.physical}</b><span>Physical</span></div></div>
-    <div class="small muted">Display (not for sale) ${t.display} · Display for sale ${t.display_for_sale} · Damaged ${t.damaged}${t.in_transit ? ' · In transit ' + t.in_transit : ''}</div>
+    <div class="tiles four"><div class="tile ok"><b>${t.available}</b><span>Available</span></div><div class="tile"><b>${t.reserved}</b><span>Reserved</span></div><div class="tile"><b>${t.physical}</b><span>In stock</span></div><div class="tile"><b>${sold}</b><span>Sold</span></div></div>
+    ${t.display || t.damaged || t.in_transit ? `<div class="small muted">Display (not for sale) ${t.display} · Display for sale ${t.display_for_sale} · Damaged ${t.damaged}${t.in_transit ? ' · In transit ' + t.in_transit : ''}</div>` : ''}
     <div class="actions" id="pa">
-      ${can('quote') ? '<button class="btn primary" data-a="shortlist">♡ Shortlist</button><button class="btn" data-a="quote">Add to quotation</button>' : ''}
-      ${can('reserve') && p.tracking === 'sku' && t.available ? '<button class="btn" data-a="reserve">Reserve</button>' : ''}
-      ${can('enquiry') ? '<button class="btn" data-a="enquiry">Enquiry</button>' : ''}
-      ${can('quote') ? '<button class="btn" data-a="request">Purchase / production request</button>' : ''}
-      ${['receive', 'transfer', 'dispatch', 'count', 'adjust', 'return'].some(can) ? '<button class="btn" data-a="stock">Stock action…</button>' : ''}
-      ${can('labels') ? `<a class="btn" href="#/labels?add=product:${p.id}">Label</a>` : ''}
-      ${p.public_enabled ? `<a class="btn" href="/p/${esc(p.public_token)}" target="_blank" rel="noopener">Customer page ↗</a>` : ''}
+      ${can('receive') ? '<button class="btn" data-a="in">＋ Stock IN</button>' : ''}
+      ${can('dispatch') ? `<button class="btn" data-a="out" ${t.available ? '' : 'disabled'}>－ Stock OUT</button>` : ''}
+      ${can('invoice') && t.available ? `<a class="btn primary" href="#/invoice/new?product=${p.id}">₹ Sell / invoice</a>` : ''}
+      ${can('quote') ? '<button class="btn" data-a="quote">Add to quotation</button>' : ''}
+      ${can('labels') ? '<button class="btn" data-a="qr">QR sticker</button>' : ''}
       ${can('manage_products') ? `<a class="btn" href="#/edit/${p.id}">Edit</a>` : ''}
+      <button class="btn" data-a="more">More actions…</button>
     </div>
     ${p.variants.length ? `<h2>Other variants</h2><div class="list">${p.variants.map((v) => `<a class="item" href="#/product/${v.id}"><img src="${photo(v.photo)}" alt=""><div class="grow"><div class="t">${esc(v.variant_label || v.name)}</div><div class="small muted">${esc(v.finish || '')} · ${money(v.selling_price)}</div></div>${badge(v.status, v.status_label)}</a>`).join('')}</div>` : ''}
+    ${hist.length ? `<h2>Stock history</h2><div class="list">${hist.map((m) => moveRow({ ...m, product: m.piece_code ? 'Piece' : p.name })).join('')}</div><p class="small"><a href="#/ledger?product_id=${p.id}">Full history ›</a></p>` : ''}
     <h2>Where it is</h2>
     ${a.byLocation.length ? `<div class="tablewrap"><table><thead><tr><th>Location</th><th>Rack / zone</th><th class="n">Avail.</th><th class="n">Res.</th><th class="n">Display</th><th class="n">Dmg</th><th class="n">Phys.</th></tr></thead><tbody>${locRows}</tbody></table></div>` : '<p class="muted">No stock at any location.</p>'}
     ${p.tracking === 'piece' ? `<h2>Individual pieces (${p.pieces.length})</h2><div class="list">${pieces || '<p class="muted">No pieces received yet.</p>'}</div>` : ''}
@@ -394,7 +399,30 @@ route('product', async (id, params) => {
   $('#pa').onclick = (e) => {
     const b = e.target.closest('[data-a]'); if (!b) return;
     const act = b.dataset.a;
-    if (act === 'shortlist') addToShortlist(p.id);
+    if (act === 'in') stockIn(row, router);
+    else if (act === 'out') stockOut(row, router);
+    else if (act === 'qr') { qrAdd(row); location.hash = '#/qr'; }
+    else if (act === 'more') {
+      const m = sheet.open(`<h2>More actions</h2><div class="grid2">
+        ${can('quote') ? '<button class="btn" data-m="shortlist">♡ Add to shortlist</button>' : ''}
+        ${can('reserve') && p.tracking === 'sku' && t.available ? '<button class="btn" data-m="reserve">Reserve for a customer</button>' : ''}
+        ${can('enquiry') ? '<button class="btn" data-m="enquiry">Customer enquiry</button>' : ''}
+        ${can('quote') ? '<button class="btn" data-m="request">Order more / make more</button>' : ''}
+        ${['transfer', 'count', 'adjust', 'return'].some(can) ? '<button class="btn" data-m="stock">Move / count / damaged / return</button>' : ''}
+        ${can('labels') ? `<a class="btn" href="#/labels?add=product:${p.id}">Other label sizes</a>` : ''}
+        ${p.public_enabled ? `<a class="btn" href="/p/${esc(p.public_token)}" target="_blank" rel="noopener">Customer page ↗</a>` : ''}</div>`);
+      m.onclick = (e) => {
+        const x = e.target.closest('[data-m]'); if (!x) return;
+        sheet.close();
+        const k = x.dataset.m;
+        if (k === 'shortlist') addToShortlist(p.id);
+        else if (k === 'reserve') stockSheet('reserve', { product: p }, router);
+        else if (k === 'enquiry') enquirySheet(p);
+        else if (k === 'request') requestSheet(p);
+        else if (k === 'stock') stockMenu({ product: p });
+      };
+    }
+    else if (act === 'shortlist') addToShortlist(p.id);
     else if (act === 'quote') addToQuotation(p);
     else if (act === 'enquiry') enquirySheet(p);
     else if (act === 'request') requestSheet(p);
@@ -654,6 +682,7 @@ route('shortlist', async (id, params) => {
 
 // ---------------- quotations ----------------
 route('quotations', async () => {
+  if (can('invoice') || can('quote')) { location.replace('#/sales?t=quotes'); return; }
   const qs = await api('/quotations');
   view.innerHTML = `<h1>Quotations &amp; orders</h1><div class="list">${qs.map((q) => `<a class="item" href="#/quotation/${q.id}"><div class="grow"><div class="t">${esc(q.number)} · ${esc(q.customer_name || '—')}</div><div class="small muted">${q.items} items · ${esc(q.created_at)}</div></div>
     <div style="text-align:right"><span class="badge b-${q.status === 'confirmed' ? 'available_now' : q.status === 'cancelled' ? 'out_of_stock' : q.status === 'dispatched' ? 'sold' : 'made_to_order'}">${esc(q.kind === 'order' ? 'Order ' + q.status : q.status)}</span><div><b>${money(q.total)}</b></div></div></a>`).join('') || '<p class="empty">No quotations yet.</p>'}</div>`;
@@ -667,9 +696,13 @@ route('quotation', async (id) => {
     const p = await api('/products/' + it.product_id);
     pieceChoices[it.id] = p.pieces.filter((x) => x.status === 'available_now');
   }
-  view.innerHTML = `<a href="#/quotations" class="small noprint">← Quotations</a>
-    <div class="row"><div><img src="/logo.webp" alt="" style="width:90px" class="printonly"><h1>${q.kind === 'order' ? 'Order' : 'Quotation'} ${esc(q.number)}</h1>
-    <div class="muted">${esc(q.customer_name || '')} ${esc(q.customer_phone || '')} · ${esc(q.created_at)} · ${esc(q.status)}</div></div></div>
+  const st = await settings();
+  const printDoc = docHtml({ ...q, items: q.items.map((it) => ({ ...it, description: it.name + (it.variant_label ? ' — ' + it.variant_label : '') })),
+    business: { name: st.business_name, address: st.business_address, phone: st.business_phone || st.showroom_contact, state: st.business_state, terms: st.invoice_terms },
+    totals: totalsOf({ kind: 'simple' }, q.items, '') }, 'quote');
+  view.innerHTML = `<div class="printonly">${printDoc}</div><div class="noprint"><a href="#/sales?t=quotes" class="small">← Quotations</a>
+    <div class="row"><div><h1>${q.kind === 'order' ? 'Order' : 'Quotation'} ${esc(q.number)}</h1>
+    <div class="muted">${esc(q.customer_name || '')} ${esc(q.customer_phone || '')} · ${esc(fmtDate(q.created_at))} · ${esc(q.status)}</div></div></div>
     <div class="list" style="margin-top:12px">${q.items.map((it) => `<div class="item"><img src="${photo(it.photo)}" alt=""><div class="grow">
       <div class="t">${esc(it.name)}${it.variant_label ? ' — ' + esc(it.variant_label) : ''}</div>
       <div class="small muted mono">${esc(it.piece_code ? 'Piece ' + it.piece_code : it.sku)}</div>
@@ -679,10 +712,14 @@ route('quotation', async (id) => {
       </div><div style="text-align:right">${it.qty} × ${money(it.unit_price)}<div><b>${money(it.qty * it.unit_price)}</b></div>${editable ? `<button class="btn sm danger noprint" data-del="${it.id}">Remove</button>` : ''}</div></div>`).join('') || '<p class="empty">No items.</p>'}</div>
     <div class="row card"><b>Total</b><span class="spacer"></span><span class="price">${money(q.total)}</span></div>
     <div class="actions">
-      ${editable && can('reserve') && q.items.length ? '<button class="btn primary" id="conf">Confirm as order…</button>' : ''}
-      ${q.status === 'confirmed' && can('dispatch') ? '<button class="btn primary" id="disp">Dispatch order</button>' : ''}
-      ${['draft', 'sent', 'confirmed'].includes(q.status) && can('reserve') ? `<button class="btn danger" id="canc">${q.status === 'confirmed' ? 'Cancel order' : 'Cancel quotation'}</button>` : ''}
-      <button class="btn" onclick="print()">Print / PDF</button></div>`;
+      ${can('invoice') && ['draft', 'sent', 'confirmed'].includes(q.status) && q.items.length ? '<button class="btn primary" data-inv="gst">Make GST invoice</button><button class="btn" data-inv="simple">Make simple bill</button>' : ''}
+      <button class="btn" onclick="print()">Print / PDF</button>
+      ${editable && can('reserve') && q.items.length ? '<button class="btn" id="conf">Reserve stock for this order…</button>' : ''}
+      ${q.status === 'confirmed' && can('dispatch') ? '<button class="btn" id="disp">Dispatch order</button>' : ''}
+      ${['draft', 'sent', 'confirmed'].includes(q.status) && can('reserve') ? `<button class="btn danger" id="canc">${q.status === 'confirmed' ? 'Cancel order' : 'Cancel quotation'}</button>` : ''}</div></div>`;
+  $$('[data-inv]').forEach((b) => { b.onclick = async () => {
+    try { const r = await api(`/quotations/${id}/invoice`, { method: 'POST', body: { kind: b.dataset.inv } }); toast('Invoice draft ready — check and issue it'); location.hash = '#/invoice/' + r.id; } catch (e) { fail(e); }
+  }; });
   $$('[data-del]').forEach((b) => { b.onclick = async () => { await api('/quotation-items/' + b.dataset.del, { method: 'DELETE' }).catch(fail); router(); }; });
   $$('[data-piece]').forEach((s) => { s.onchange = async () => { await api('/quotation-items/' + s.dataset.piece, { method: 'PATCH', body: { piece_id: s.value ? Number(s.value) : null } }).catch(fail); router(); }; });
   if ($('#conf')) $('#conf').onclick = async () => {
@@ -852,15 +889,25 @@ route('edit', async (id) => {
   const p = isNew ? { tracking: 'sku', public_enabled: true, public_show_price: true, pieces: [], photos: [] } : await api('/products/' + id);
   const videos = isNew ? [] : await api('/videos/own?product_id=' + id);
   const f = (name, label, type = 'text', extra = '') => `<label>${label}<input name="${name}" type="${type}" value="${esc(p[name] ?? '')}" ${extra}></label>`;
-  view.innerHTML = `<a href="${isNew ? '#/more' : '#/product/' + id}" class="small">← Back</a><h1>${isNew ? 'New product' : 'Edit ' + esc(p.name)}</h1>
+  view.innerHTML = `<a href="${isNew ? '#/products' : '#/product/' + id}" class="small">← Back</a><h1>${isNew ? 'New product' : 'Edit ' + esc(p.name)}</h1>
     ${isNew ? '' : `<p class="small muted">Internal code <b class="mono">${esc(p.internal_code)}</b> and the customer QR link never change, so printed labels stay valid when names, prices or locations change.</p>`}
     <form id="pf" class="card">
-      <div class="grid2">${f('name', 'Name', 'text', 'required')}${f('sku', 'SKU', 'text', 'required autocapitalize="characters"')}</div>
-      <div class="grid2">${f('category', 'Category')}${f('material', 'Material')}${f('finish', 'Finish')}${f('variant_label', 'Variant label (e.g. Walnut finish)')}</div>
+      ${f('name', 'Product name', 'text', 'required placeholder="e.g. Brass Ganesha Idol — Medium"')}
+      <div class="grid2"><label>Category<input name="category" value="${esc(p.category ?? '')}" list="cats" placeholder="e.g. Statues"></label>${f('selling_price', 'Selling price ₹', 'number', 'step="0.01" inputmode="decimal"')}</div>
+      <datalist id="cats"></datalist>
+      <label>How do you count this product?<select name="tracking" ${!isNew && (p.availability.totals.physical || p.pieces.length) ? 'disabled title="Cannot change once stock exists"' : ''}>
+        <option value="sku" ${p.tracking === 'sku' ? 'selected' : ''}>By quantity — all pieces are the same (e.g. 10 idols)</option>
+        <option value="piece" ${p.tracking === 'piece' ? 'selected' : ''}>Piece by piece — each one is unique, gets its own ID &amp; QR</option></select></label>
+      <div class="grid2"><label>GST rate<select name="gst_rate"><option value="">Shop default</option>${[0, 3, 5, 12, 18, 28].map((r) => `<option value="${r}" ${p.gst_rate != null && Number(p.gst_rate) === r ? 'selected' : ''}>${r}%</option>`).join('')}</select></label>
+        ${f('hsn', 'HSN code', 'text', 'maxlength="8" inputmode="numeric" placeholder="for GST bills"')}</div>
+      ${isNew && can('receive') ? `<div class="grid2"><label>Opening stock<input name="opening_qty" type="number" min="0" value="0" inputmode="numeric"></label>
+        ${LOCS.length > 1 ? `<label>Kept at<select name="opening_loc">${locOptions((LOCS.find((l) => l.type === 'showroom') || LOCS[0] || {}).id)}</select></label>` : `<input type="hidden" name="opening_loc" value="${LOCS[0] ? LOCS[0].id : ''}">`}</div>` : ''}
+      <div class="grid2">${f('sku', 'SKU / item code', 'text', `autocapitalize="characters" ${isNew ? 'placeholder="Leave blank to create one"' : 'required'}`)}${f('low_stock_at', 'Low-stock alert at', 'number', 'min="0" inputmode="numeric" placeholder="Shop default"')}</div>
+      <details ${isNew ? '' : 'open'}><summary><b>More details (optional)</b> <span class="small muted">— size, material, photos page, cost…</span></summary>
+      <div class="grid2">${f('material', 'Material')}${f('finish', 'Finish')}${f('variant_label', 'Variant label (e.g. Walnut finish)')}${f('cost_price', 'Purchase / production cost ₹ (internal)', 'number')}</div>
       <div class="grid2" style="grid-template-columns:repeat(3,1fr)">${f('length_cm', 'Length cm', 'number', 'step="0.1"')}${f('width_cm', 'Width cm', 'number', 'step="0.1"')}${f('height_cm', 'Height cm', 'number', 'step="0.1"')}</div>
-      <div class="grid2">${f('selling_price', 'Selling price ₹', 'number')}${f('cost_price', 'Purchase / production cost ₹ (internal)', 'number')}${f('vendor', 'Vendor (internal)')}${f('lead_time_days', 'Lead time days (made to order)', 'number')}</div>
+      <div class="grid2">${f('vendor', 'Vendor (internal)')}${f('lead_time_days', 'Lead time days (made to order)', 'number')}</div>
       <label>Parent design (for variants)<select name="parent_id"><option value="">— none —</option></select></label>
-      <label>Tracking<select name="tracking" ${!isNew && (p.availability.totals.physical || p.pieces.length) ? 'disabled title="Cannot change once stock exists"' : ''}><option value="sku" ${p.tracking === 'sku' ? 'selected' : ''}>By SKU quantity (identical items)</option><option value="piece" ${p.tracking === 'piece' ? 'selected' : ''}>Individual pieces (unique / antique / varying)</option></select></label>
       <label>Existing manufacturer barcode (optional)<input name="mfr_barcode" value="${esc(p.mfr_barcode || '')}" placeholder="Scan the product's own barcode"></label><div id="mfrmsg" class="small"></div>
       <label>Description (customer-visible)<textarea name="description">${esc(p.description || '')}</textarea></label>
       <label>Care (customer-visible)<textarea name="care">${esc(p.care || '')}</textarea></label>
@@ -869,6 +916,7 @@ route('edit', async (id) => {
       <label class="check"><input type="checkbox" name="made_to_order" ${p.made_to_order ? 'checked' : ''}> Made to order</label>
       <label class="check"><input type="checkbox" name="public_enabled" ${p.public_enabled ? 'checked' : ''}> Customer QR page enabled</label>
       <label class="check"><input type="checkbox" name="public_show_price" ${p.public_show_price ? 'checked' : ''}> Show price on customer page</label>
+      </details>
       <button class="btn primary">${isNew ? 'Create product' : 'Save changes'}</button></form>
     ${isNew ? '' : `<h2>Photos</h2><div class="cards" id="phs">${p.photos.map((ph) => `<div class="pcard"><img class="ph" src="${esc(ph.url)}" alt=""><div class="bd"><label class="check"><input type="checkbox" data-pub="${ph.id}" ${ph.is_public ? 'checked' : ''}> Approved for customers</label><button class="btn sm danger" data-delph="${ph.id}">Delete</button></div></div>`).join('')}</div>
       <form id="phf" class="card"><label>Upload photo<input type="file" name="file" accept="image/*" capture="environment"></label><label>…or image URL (https://)<input name="url"></label>
@@ -880,7 +928,8 @@ route('edit', async (id) => {
       <button class="btn" id="addv" style="margin-top:8px">Add video</button>
       ${p.tracking === 'piece' ? `<h2>Pieces</h2><div class="tablewrap card"><table><thead><tr><th>Piece</th><th>Condition</th><th class="n">Price</th><th class="n">Cost</th><th>Mfr barcode</th><th>QR page</th><th></th></tr></thead><tbody>
         ${p.pieces.map((x) => `<tr><td class="mono">${esc(x.piece_code)}</td><td>${esc(x.condition)}</td><td class="n">${money(x.selling_price)}</td><td class="n">${money(x.cost_price)}</td><td class="mono small">${esc(x.mfr_barcode || '')}</td><td>${x.public_enabled ? 'On' : 'Off'}</td><td><button class="btn sm" data-pedit="${x.id}">Edit</button></td></tr>`).join('')}</tbody></table></div>` : ''}`}`;
-  const all = await api('/search?q=&limit=500');
+  const [all, fac] = await Promise.all([api('/search?q=&limit=500'), api('/facets')]);
+  $('#cats').innerHTML = fac.categories.map((c) => `<option value="${esc(c)}">`).join('');
   $('[name=parent_id]').innerHTML += all.filter((x) => x.id !== Number(id)).map((x) => `<option value="${x.id}" ${p.parent_id === x.id ? 'selected' : ''}>${esc(x.name)}${x.variant_label ? ' — ' + esc(x.variant_label) : ''} (${esc(x.sku)})</option>`).join('');
   $('[name=mfr_barcode]').onchange = async (e) => {
     const v = e.target.value.trim(); if (!v) { $('#mfrmsg').textContent = ''; return; }
@@ -890,10 +939,23 @@ route('edit', async (id) => {
   $('#pf').onsubmit = async (e) => {
     e.preventDefault();
     const body = formData(e.target);
-    for (const k of ['length_cm', 'width_cm', 'height_cm', 'selling_price', 'cost_price', 'lead_time_days', 'parent_id']) body[k] = body[k] === '' ? null : Number(body[k]);
+    const opening = { qty: Number(body.opening_qty || 0), loc: Number(body.opening_loc || 0) };
+    delete body.opening_qty; delete body.opening_loc;
+    for (const k of ['length_cm', 'width_cm', 'height_cm', 'selling_price', 'cost_price', 'lead_time_days', 'parent_id', 'gst_rate', 'low_stock_at']) body[k] = body[k] === '' ? null : Number(body[k]);
     if ($('[name=tracking]').disabled) delete body.tracking;
+    if (isNew && !body.sku) {
+      const ini = body.name.toUpperCase().replace(/[^A-Z0-9 ]/g, ' ').split(/\s+/).filter(Boolean).slice(0, 3).map((w) => w.slice(0, 3)).join('-') || 'ITEM';
+      body.sku = `${ini}-${Date.now().toString(36).slice(-4).toUpperCase()}`;
+    }
     try {
-      if (isNew) { const r = await api('/products', { method: 'POST', body }); toast('Created ' + r.internal_code); location.hash = '#/edit/' + r.id; }
+      if (isNew) {
+        const r = await api('/products', { method: 'POST', body });
+        if (opening.qty > 0 && opening.loc) {
+          try { await api('/stock/receive', { method: 'POST', body: { product_id: r.id, location_id: opening.loc, qty: opening.qty, reference: 'Opening stock', confirm: true } }); }
+          catch (err) { toast('Product saved, but opening stock failed: ' + err.message, true); location.hash = '#/product/' + r.id; return; }
+        }
+        toast(`Product added${opening.qty > 0 ? ` with ${opening.qty} in stock` : ''}`); location.hash = '#/product/' + r.id;
+      }
       else { await api('/products/' + id, { method: 'PUT', body }); toast('Saved'); }
     } catch (err) { fail(err); }
   };
@@ -951,7 +1013,18 @@ route('settings', async () => {
   const s = await api('/settings');
   const w = s.availability_wording;
   view.innerHTML = `<h1>Settings</h1><form id="stf" class="card">
-    <label>Business name (printed on labels)<input name="business_name" value="${esc(s.business_name || '')}"></label>
+    <h2 style="margin-top:0">Shop details (printed on invoices &amp; stickers)</h2>
+    <label>Business name<input name="business_name" value="${esc(s.business_name || '')}"></label>
+    <label>Address<textarea name="business_address" rows="2">${esc(s.business_address || '')}</textarea></label>
+    <div class="grid2"><label>Phone<input name="business_phone" value="${esc(s.business_phone || '')}" inputmode="tel"></label>
+      <label>GSTIN<input name="business_gstin" value="${esc(s.business_gstin || '')}" maxlength="15" autocapitalize="characters" placeholder="27ABCDE1234F1Z5"></label>
+      <label>State<input name="business_state" value="${esc(s.business_state || '')}" list="states" placeholder="Maharashtra"></label>
+      <label>Default GST rate<select name="default_gst_rate">${[0, 3, 5, 12, 18, 28].map((r) => `<option value="${r}" ${Number(s.default_gst_rate || 0) === r ? 'selected' : ''}>${r}%</option>`).join('')}</select></label></div>${stateList()}
+    <label class="check"><input type="checkbox" name="prices_include_gst" ${s.prices_include_gst !== '0' ? 'checked' : ''}> Selling prices already include GST</label>
+    <label>Bank / UPI details on invoice<textarea name="bank_details" rows="2">${esc(s.bank_details || '')}</textarea></label>
+    <label>Terms printed on invoice<textarea name="invoice_terms" rows="2" placeholder="e.g. Goods once sold will not be taken back.">${esc(s.invoice_terms || '')}</textarea></label>
+    <label>“Running low” warning when available is at or below<input name="low_stock_level" type="number" min="0" value="${esc(s.low_stock_level ?? 2)}" style="max-width:120px"></label>
+    <h2>Customer QR pages</h2>
     <label>Showroom contact (customer pages)<input name="showroom_contact" value="${esc(s.showroom_contact || '')}"></label>
     <label>Public base URL for QR codes<input name="public_base_url" value="${esc(s.public_base_url || '')}" placeholder="https://showroom.airawathandicraft.com"></label>
     <p class="small muted">QR labels encode this address. Set it before printing labels so customer phones can reach the page. Leave blank to use the address you are using now.</p>
@@ -964,10 +1037,12 @@ route('settings', async () => {
   $('#stf').onsubmit = async (e) => {
     e.preventDefault();
     const fm = e.target;
-    const body = { business_name: fm.business_name.value, showroom_contact: fm.showroom_contact.value, public_base_url: fm.public_base_url.value.trim(),
+    const body = { business_address: fm.business_address.value, business_phone: fm.business_phone.value, business_gstin: fm.business_gstin.value.trim().toUpperCase(), business_state: fm.business_state.value.trim(),
+      default_gst_rate: fm.default_gst_rate.value, prices_include_gst: fm.prices_include_gst.checked, bank_details: fm.bank_details.value, invoice_terms: fm.invoice_terms.value, low_stock_level: fm.low_stock_level.value,
+      business_name: fm.business_name.value, showroom_contact: fm.showroom_contact.value, public_base_url: fm.public_base_url.value.trim(),
       public_pages_enabled: fm.public_pages_enabled.checked, public_show_prices: fm.public_show_prices.checked, public_show_expected_date: fm.public_show_expected_date.checked,
       availability_wording: Object.fromEntries($$('[data-w]').map((i) => [i.dataset.w, i.value])) };
-    try { await api('/settings', { method: 'PUT', body }); toast('Settings saved'); } catch (err) { fail(err); }
+    try { await api('/settings', { method: 'PUT', body }); SETTINGS = null; toast('Settings saved'); } catch (err) { fail(err); }
   };
 });
 
@@ -1081,4 +1156,5 @@ route('locations', async () => {
   };
 });
 
-router();
+// start once every script (app.js, simple.js) has registered its routes
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', router); else setTimeout(router);
