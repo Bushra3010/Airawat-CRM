@@ -168,51 +168,65 @@ const MOVE_WORD = { receive: ['Stock in', 'in'], dispatch: ['Stock out', 'out'],
 function moveRow(m) {
   const [word, cls] = MOVE_WORD[m.movement] || [m.movement.replace('_', ' '), ''];
   const sold = m.movement === 'dispatch' && /^(INV|BILL)/.test(m.reference || '');
-  return `<a class="item move" href="#/product/${m.product_id}"><span class="mv ${sold ? 'sold' : cls}">${m.qty > 0 ? '+' : ''}${m.qty}</span>
-    <div class="grow"><div class="t">${esc(m.product)}${m.piece_code ? ' <span class="mono small">' + esc(m.piece_code) + '</span>' : ''}</div>
-    <div class="small muted">${sold ? 'Sold' : word}${m.reference ? ' · ' + esc(m.reference) : ''} · ${esc(fmtWhen(m.ts))}${m.by_name ? ' · ' + esc(m.by_name) : ''}</div></div></a>`;
+  const q = Number(m.qty) || 0;
+  return `<a class="movement" href="#/product/${m.product_id}"><span class="quantity ${sold ? 'sold' : q < 0 ? 'out' : q === 0 ? 'zero' : ''}">${q > 0 ? '+' : ''}${q}</span>
+    <span class="movement-info"><b>${esc(m.product)}${m.piece_code ? ' <span class="mono small muted">' + esc(m.piece_code) + '</span>' : ''}</b>
+    <small>${sold ? 'Sold' : word}${m.reference ? ' · ' + esc(m.reference) : ''}${m.by_name ? ' · ' + esc(m.by_name) : ''}</small></span>
+    <span class="movement-time">${esc(fmtWhen(m.ts))}</span></a>`;
 }
 const invItem = (r, extra = '') => `<a class="item" href="#/product/${r.id}"><img src="${photo(r.photo)}" alt=""><div class="grow"><div class="t">${esc(pname(r))}</div>
   <div class="small muted mono">${esc(r.sku)}</div></div>${extra}</a>`;
+const pageHead = (title, sub = '', actions = '') => `<div class="page-head"><div><div class="eyebrow">Airawat Showroom / ${title}</div><h1>${title}</h1>${sub ? `<p>${sub}</p>` : ''}</div>${actions ? `<div class="actions">${actions}</div>` : ''}</div>`;
+const statCard = (label, value, sub, icon, color = '', href = '') => `<${href ? `a href="${href}"` : 'div'} class="panel stat"><div class="stat-top">${label}<span class="stat-icon">${icon}</span></div><div class="stat-value ${color}">${value}</div><div class="stat-sub">${sub}</div></${href ? 'a' : 'div'}>`;
+const emptyBox = (icon, title, text, extra = '') => `<div class="empty"><div class="empty-icon">${icon}</div><b>${title}</b>${text}${extra ? `<div style="margin-top:13px">${extra}</div>` : ''}</div>`;
+const greet = () => { const h = new Date().getHours(); return h < 12 ? ['Good morning', '☀️'] : h < 17 ? ['Good afternoon', '🌤️'] : ['Good evening', '🌙']; };
 
 route('home', async (_, params) => {
   const days = Number(params.get('days') || localStorage.getItem('ahs_days') || 30);
   try { localStorage.setItem('ahs_days', days); } catch { /* private mode */ }
   const d = await api('/dashboard?days=' + days);
   const periods = [[1, 'Today'], [7, '7 days'], [30, '30 days'], [365, '1 year']];
-  const tile = (n, label, sub = '', cls = '', href = '') => `<${href ? `a href="${href}"` : 'div'} class="tile ${cls}"><b>${n}</b><span>${label}</span>${sub ? `<small>${sub}</small>` : ''}</${href ? 'a' : 'div'}>`;
+  const plabel = periods.find((p) => p[0] === days)?.[1] || days + ' days';
   const quick = [
-    can('receive') && ['in', '＋', 'Stock IN', 'Maal aaya'],
-    can('dispatch') && ['out', '－', 'Stock OUT', 'Maal gaya'],
-    can('invoice') && ['inv', '₹', 'New invoice', 'Bill banao'],
-    can('quote') && ['quote', '✎', 'New quotation', 'Quotation'],
+    can('receive') && ['in', '＋', 'Stock in', 'Receive products'],
+    can('dispatch') && ['out', '－', 'Stock out', 'Adjust inventory'],
+    can('invoice') && ['inv', '₹', 'New invoice', 'Create a bill'],
+    can('manage_products') && ['add', '＋', 'Add product', 'Add to catalogue'],
+    can('quote') && ['quote', '✎', 'New quotation', 'Price for a customer'],
     can('labels') && ['qr', '▦', 'QR stickers', '20 per A4 sheet'],
-    can('manage_products') && ['add', '＋', 'Add product', 'Naya product'],
   ].filter(Boolean);
-  view.innerHTML = `<div class="row"><h1>Hello, ${esc(ME.name.split(' ')[0])}</h1><span class="spacer"></span>
-    <div class="seg" role="tablist">${periods.map(([n, l]) => `<a href="#/home?days=${n}" class="${n === days ? 'on' : ''}">${l}</a>`).join('')}</div></div>
-    <div class="quick">${quick.map(([k, ic, t, s]) => `<button class="qa qa-${k}" data-q="${k}"><span class="ic">${ic}</span><b>${t}</b><small>${s}</small></button>`).join('')}</div>
-    <h2>Stock right now</h2>
-    <div class="tiles">
-      ${tile(num(d.products), 'Products', '', '', '#/products')}
-      ${tile(num(d.units_available), 'Available to sell', `${num(d.units_in_stock)} in stock in total`, 'ok', '#/products?status=in')}
-      ${tile(num(d.low.length), 'Running low', 'need re-order', d.low.length ? 'warn' : '', '#/products?status=low')}
-      ${tile(num(d.out_of_stock.length), 'Out of stock', '', d.out_of_stock.length ? 'bad' : '', '#/products?status=out')}
+  const [hello, sun] = greet();
+  const check = [...d.out_of_stock.map((r) => ({ ...r, available: 0 })), ...d.low].slice(0, 7);
+  const maxAv = Math.max(4, ...check.map((r) => r.available));
+  view.innerHTML = `${pageHead('Home', 'Your showroom at a glance')}
+    <div class="panel welcome"><div><h2>${hello}, ${esc(ME.name.split(' ')[0])} <span style="font-size:19px">${sun}</span></h2><p>Here’s what’s happening in your showroom ${days === 1 ? 'today' : 'in the last ' + plabel}.</p></div>
+      <div class="seg" role="tablist">${periods.map(([n, l]) => `<a href="#/home?days=${n}" class="${n === days ? 'on' : ''}">${l}</a>`).join('')}</div></div>
+    <div class="quick">${quick.map(([k, ic, t, sub]) => `<button class="qa qa-${k}" data-q="${k}"><span class="ic">${ic}</span><span><b>${t}</b><small>${sub}</small></span></button>`).join('')}</div>
+    <div class="section-title"><h2>Inventory overview</h2><a href="#/products">View products →</a></div>
+    <div class="stat-grid">
+      ${statCard('Total products', num(d.products), 'In your catalogue', '▦', '', '#/products')}
+      ${statCard('Available to sell', num(d.units_available), `${num(d.units_in_stock)} units in stock`, '✓', 'green', '#/products?status=in')}
+      ${statCard('Running low', num(d.low.length), 'Need re-order soon', '⚑', d.low.length ? 'amber' : '', '#/products?status=low')}
+      ${statCard('Out of stock', num(d.out_of_stock.length), 'Need replenishing', '○', d.out_of_stock.length ? 'red' : '', '#/products?status=out')}
     </div>
-    <h2>${days === 1 ? 'Today' : `Last ${periods.find((p) => p[0] === days)?.[1] || days + ' days'}`}</h2>
-    <div class="tiles">
-      ${tile((d.stock_in ? '+' : '') + num(d.stock_in), 'Stock in', 'units received', 'in', '#/stock?f=in')}
-      ${tile((d.stock_out ? '−' : '') + num(d.stock_out), 'Stock out', d.returned ? `${num(d.returned)} returned` : 'units gone out', 'out', '#/stock?f=out')}
-      ${can('invoice') ? tile(money(d.sales.value), 'Sales', `${num(d.sales.units)} units · ${num(d.sales.invoices)} invoices`, 'ok', '#/sales') : ''}
-      ${tile(num(d.unsold_count), 'Not sold', `in stock, no sale in ${days === 1 ? 'today' : days + ' days'}`, '', '#unsold')}
-      ${can('quote') ? tile(num(d.quotations.open), 'Open quotations', money(d.quotations.value), '', '#/sales?t=quotes') : ''}
+    <div class="section-title"><h2>Sales snapshot <span>· ${plabel}</span></h2>${can('invoice') || can('quote') ? '<a href="#/sales">Open sales →</a>' : ''}</div>
+    <div class="stat-grid">
+      ${statCard('Stock received', (d.stock_in ? '+' : '') + num(d.stock_in), 'Units received', '↗', 'green', '#/stock?f=in')}
+      ${statCard('Stock out', (d.stock_out ? '−' : '') + num(d.stock_out), d.returned ? `${num(d.returned)} returned` : 'Units sold or adjusted', '↘', d.stock_out ? 'red' : '', '#/stock?f=out')}
+      ${can('invoice') ? statCard('Sales', money(d.sales.value), `${num(d.sales.units)} units · ${num(d.sales.invoices)} invoices`, '₹', 'green', '#/sales') : statCard('Not sold', num(d.unsold_count), 'In stock, no sale yet', '◌', '', '#unsold')}
+      ${can('quote') ? statCard('Open quotations', num(d.quotations.open), money(d.quotations.value) + ' total', '▤', '', '#/sales?t=quotes') : statCard('Not sold', num(d.unsold_count), 'In stock, no sale yet', '◌', '', '#unsold')}
     </div>
-    <div class="cols2">
-      <div>${d.low.length ? `<h2>Running low</h2><div class="list">${d.low.slice(0, 6).map((r) => invItem(r, `<span class="badge b-reserved">${num(r.available)} left</span>`)).join('')}</div>` : ''}
-        ${d.top_sellers.length ? `<h2>Best sellers</h2><div class="list">${d.top_sellers.map((r) => `<a class="item" href="#/product/${r.id}"><div class="grow"><div class="t">${esc(r.name)}</div></div><div style="text-align:right"><b>${num(r.qty)} sold</b><div class="small muted">${money(r.value)}</div></div></a>`).join('')}</div>` : ''}
-        <h2 id="unsold">Not sold ${days === 1 ? 'today' : `in ${days} days`}</h2><div class="list">${d.unsold.map((r) => invItem(r, `<span class="small muted">${num(r.available)} in stock</span>`)).join('') || '<p class="muted small">Everything in stock has sold at least once in this period.</p>'}</div></div>
-      <div><h2>Latest stock movements</h2><div class="list">${d.recent.map(moveRow).join('') || '<p class="empty">No stock movements yet. Start with <b>Stock IN</b>.</p>'}</div>
-        <p><a href="#/stock">See all movements ›</a></p></div>
+    <div class="overview-grid">
+      <div class="panel"><div class="card-head"><h2>Stock to check</h2><span>${num(d.low.length + d.out_of_stock.length)} items</span></div>
+        <div class="bar-wrap">${check.map((r) => `<a class="bar-row" href="#/product/${r.id}"><span class="bar-label">${esc(pname(r))}</span><span class="bar"><i style="width:${Math.max(r.available ? 6 : 0, Math.round((r.available / maxAv) * 100))}%"></i></span><strong>${num(r.available)}</strong></a>`).join('') || '<div class="empty">All products are well stocked.</div>'}</div></div>
+      <div class="panel"><div class="card-head"><h2>Latest stock movements</h2><a href="#/stock">View all →</a></div>
+        <div class="movement-list">${d.recent.slice(0, 6).map(moveRow).join('') || emptyBox('↕', 'No stock movements yet', 'Start with <b>Stock in</b>.')}</div></div>
+    </div>
+    <div class="overview-grid">
+      <div class="panel"><div class="card-head"><h2>Best sellers</h2><span>${plabel}</span></div>
+        <div class="movement-list">${d.top_sellers.map((r) => `<a class="movement" href="#/product/${r.id}"><span class="quantity sold">${num(r.qty)}</span><span class="movement-info"><b>${esc(r.name)}</b><small>units sold</small></span><span class="movement-time"><b style="color:var(--ink)">${money(r.value)}</b></span></a>`).join('') || '<div class="empty">No sales in this period yet.</div>'}</div></div>
+      <div class="panel" id="unsold"><div class="card-head"><h2>Not sold</h2><span>${num(d.unsold_count)} in stock, no sale ${days === 1 ? 'today' : 'in ' + plabel}</span></div>
+        <div class="movement-list">${d.unsold.slice(0, 6).map((r) => `<a class="movement" href="#/product/${r.id}"><span class="quantity zero">${num(r.available)}</span><span class="movement-info"><b>${esc(pname(r))}</b><small class="mono">${esc(r.sku)}</small></span></a>`).join('') || '<div class="empty">Everything in stock has sold at least once.</div>'}</div></div>
     </div>`;
   $('.quick').onclick = (e) => {
     const q = e.target.closest('[data-q]'); if (!q) return;
@@ -224,8 +238,7 @@ route('home', async (_, params) => {
     else if (k === 'qr') location.hash = '#/qr';
     else if (k === 'add') location.hash = '#/edit/new';
   };
-  const u = view.querySelector('a[href="#unsold"]');
-  if (u) u.onclick = (e) => { e.preventDefault(); $('#unsold').scrollIntoView({ behavior: 'smooth' }); };
+  view.querySelectorAll('a[href="#unsold"]').forEach((u) => { u.onclick = (e) => { e.preventDefault(); $('#unsold').scrollIntoView({ behavior: 'smooth' }); }; });
 });
 
 // ---------------- Products (inventory list) ----------------
@@ -233,25 +246,22 @@ route('products', async (_, params) => {
   const status = params.get('status') || '';
   const q = params.get('q') || '';
   const filters = [['', 'All'], ['in', 'In stock'], ['low', 'Running low'], ['out', 'Out of stock']];
-  view.innerHTML = `<div class="row"><h1>Products</h1><span class="spacer"></span>${can('manage_products') ? '<a class="btn primary" href="#/edit/new">＋ Add product</a>' : ''}</div>
-    <form id="ps" class="searchbar"><input name="q" value="${esc(q)}" placeholder="Search name, SKU, category…" type="search" autocomplete="off"><a class="btn" href="#/scan" aria-label="Scan">▣</a></form>
-    <div class="seg wide">${filters.map(([k, l]) => `<a href="#/products?status=${k}${q ? '&q=' + encodeURIComponent(q) : ''}" class="${k === status ? 'on' : ''}">${l}</a>`).join('')}</div>
-    <div id="inv"><p class="muted">Loading…</p></div>`;
+  view.innerHTML = `${pageHead('Products', '<span id="pcount">Your catalogue and stock</span>', can('manage_products') ? '<a class="btn primary" href="#/edit/new">＋ Add product</a>' : '')}
+    <div class="toolbar"><form id="ps" class="searchbox"><span class="search-icon">⌕</span><input name="q" value="${esc(q)}" placeholder="Search name, SKU or category…" type="search" autocomplete="off"></form>
+      <div class="seg">${filters.map(([k, l]) => `<a href="#/products?status=${k}${q ? '&q=' + encodeURIComponent(q) : ''}" class="${k === status ? 'on' : ''}">${l}</a>`).join('')}</div>
+      <a class="btn" href="#/scan" aria-label="Scan QR" title="Scan QR / barcode">▣ Scan</a></div>
+    <div id="inv" class="panel"><div class="empty">Loading…</div></div>`;
+  const pill = (r) => (!r.available ? '<span class="pill out">Out of stock</span>' : r.low ? '<span class="pill low">Running low</span>' : '<span class="pill">In stock</span>');
   const draw = async (qq) => {
     const rows = await api(`/inventory?status=${status}&q=${encodeURIComponent(qq)}`);
-    const tot = rows.reduce((s, r) => ({ a: s.a + r.available, i: s.i + r.in_stock, s: s.s + r.sold }), { a: 0, i: 0, s: 0 });
-    $('#inv').innerHTML = rows.length ? `<p class="small muted">${num(rows.length)} products · ${num(tot.a)} available · ${num(tot.i)} in stock · ${num(tot.s)} sold so far</p>
-      <div class="invlist"><div class="invrow head"><span></span><span>Product</span><span class="cat">Category</span><span class="n pr">Price</span><span class="n av">Available</span><span class="n rs">Reserved</span><span class="n st">In stock</span><span class="n sd">Sold</span><span class="acts"></span></div>
-      ${rows.map((r) => `<div class="invrow" data-id="${r.id}"><img src="${photo(r.photo)}" alt="">
-        <a class="nm" href="#/product/${r.id}"><b>${esc(pname(r))}</b><span class="mono small muted">${esc(r.sku)}${r.tracking === 'piece' ? ' · unique pieces' : ''}</span></a>
-        <span class="cat small muted">${esc(r.category || '')}</span>
-        <span class="n pr">${money(r.price)}</span>
-        <span class="n av ${r.available ? (r.low ? 'low' : 'ok') : 'none'}"><b>${num(r.available)}</b><small>available</small></span>
-        <span class="n rs"><b>${num(r.reserved)}</b><small>reserved</small></span>
-        <span class="n st"><b>${num(r.in_stock)}</b><small>in stock</small></span>
-        <span class="n sd"><b>${num(r.sold)}</b><small>sold</small></span>
-        <span class="acts">${can('receive') ? `<button class="btn sm" data-in="${r.id}" title="Stock in">＋ In</button>` : ''}${can('dispatch') ? `<button class="btn sm" data-out="${r.id}" title="Stock out" ${r.available ? '' : 'disabled'}>－ Out</button>` : ''}${can('labels') ? `<button class="btn sm" data-qr="${r.id}" title="Print QR sticker">QR</button>` : ''}</span>
-      </div>`).join('')}</div>` : `<p class="empty">${q || status ? 'No products match.' : 'No products yet.'}${can('manage_products') && !q ? ' <a href="#/edit/new">Add your first product</a>' : ''}</p>`;
+    const tot = rows.reduce((t, r) => ({ a: t.a + r.available, i: t.i + r.in_stock, s: t.s + r.sold }), { a: 0, i: 0, s: 0 });
+    $('#pcount').textContent = rows.length ? `${num(rows.length)} items · ${num(tot.a)} available · ${num(tot.i)} in stock · ${num(tot.s)} sold` : 'Your catalogue and stock';
+    const acts = (r) => `${can('receive') ? `<button class="btn sm" data-in="${r.id}" title="Stock in">＋ In</button>` : ''}${can('dispatch') ? `<button class="btn sm" data-out="${r.id}" title="Stock out" ${r.available ? '' : 'disabled'}>－ Out</button>` : ''}${can('labels') ? `<button class="btn sm" data-qr="${r.id}" title="Print QR sticker">QR</button>` : ''}`;
+    $('#inv').innerHTML = rows.length ? `<div class="table-wrap"><table class="data-table prod-table"><thead><tr><th>Product</th><th>Category</th><th class="n">Available</th><th class="n">In stock</th><th class="n">Sold</th><th class="n">Price</th><th>Status</th><th></th></tr></thead><tbody>
+      ${rows.map((r) => `<tr><td><a class="prod-cell" href="#/product/${r.id}"><img src="${photo(r.photo)}" alt=""><span><div class="product-name">${esc(pname(r))}</div><div class="sku">${esc(r.sku)}${r.tracking === 'piece' ? ' · unique pieces' : ''}</div></span></a></td>
+        <td>${esc(r.category || '—')}</td><td class="n"><b>${num(r.available)}</b>${r.reserved ? `<div class="sku">${num(r.reserved)} reserved</div>` : ''}</td><td class="n">${num(r.in_stock)}</td><td class="n">${num(r.sold)}</td>
+        <td class="n">${money(r.price)}</td><td>${pill(r)}</td><td class="acts">${acts(r)}</td></tr>`).join('')}</tbody></table></div>`
+      : emptyBox('⌕', q || status ? 'No products found' : 'No products yet', q || status ? 'Try a different search or filter.' : 'Add your first product to get started.', can('manage_products') && !q && !status ? '<a class="btn primary" href="#/edit/new">＋ Add product</a>' : '');
     $('#inv').onclick = (e) => {
       const x = e.target.closest('[data-in],[data-out],[data-qr]');
       if (!x) return;
@@ -271,12 +281,12 @@ route('stock', async (_, params) => {
   const f = params.get('f') || '';
   const rows = await api('/ledger');
   const keep = rows.filter((m) => (f === 'in' ? ['receive', 'return'].includes(m.movement) : f === 'out' ? m.movement === 'dispatch' : ['receive', 'dispatch', 'return', 'count_adjust', 'transfer'].includes(m.movement)));
-  view.innerHTML = `<h1>Stock</h1>
-    <div class="quick two">${can('receive') ? '<button class="qa qa-in" id="sin"><span class="ic">＋</span><b>Stock IN</b><small>Maal aaya — add received items</small></button>' : ''}
-      ${can('dispatch') ? '<button class="qa qa-out" id="sout"><span class="ic">－</span><b>Stock OUT</b><small>Maal gaya — damaged, gift, return…</small></button>' : ''}</div>
-    <p class="small muted">Selling? Make an <a href="#/invoice/new">invoice</a> — it takes the stock out automatically. Moving stock between locations or counting? Open the product and use <b>More actions</b>.</p>
-    <div class="row"><h2 style="margin:12px 0 6px">History</h2><span class="spacer"></span><div class="seg">${[['', 'All'], ['in', 'In'], ['out', 'Out']].map(([k, l]) => `<a href="#/stock?f=${k}" class="${k === f ? 'on' : ''}">${l}</a>`).join('')}</div></div>
-    <div class="list">${keep.map((m) => moveRow({ ...m, ts: m.ts })).join('') || '<p class="empty">Nothing yet.</p>'}</div>`;
+  view.innerHTML = `${pageHead('Stock', 'Receive, adjust and review your inventory')}
+    <div class="quick two">${can('receive') ? '<button class="qa qa-in" id="sin"><span class="ic">＋</span><span><b>Stock in</b><small>Record received items</small></span></button>' : ''}
+      ${can('dispatch') ? '<button class="qa qa-out" id="sout"><span class="ic">－</span><span><b>Stock out</b><small>Damaged, gifted or other adjustment</small></span></button>' : ''}</div>
+    <div class="panel" style="padding:13px 17px;margin:14px 0;color:var(--muted);font-size:13.5px">Selling a product? Create an <a href="#/invoice/new">invoice</a> and stock updates automatically. Moving stock between locations or counting? Open the product and use <b>More actions</b>.</div>
+    <div class="section-title"><h2>Recent movements</h2><div class="seg">${[['', 'All'], ['in', 'In'], ['out', 'Out']].map(([k, l]) => `<a href="#/stock?f=${k}" class="${k === f ? 'on' : ''}">${l}</a>`).join('')}</div></div>
+    <div class="panel movement-list">${keep.map(moveRow).join('') || emptyBox('↕', 'No stock movements yet', 'Your recent changes will show here.')}</div>`;
   if ($('#sin')) $('#sin').onclick = () => stockIn(null, router);
   if ($('#sout')) $('#sout').onclick = () => stockOut(null, router);
 });
@@ -287,22 +297,27 @@ const Q_BADGE = { draft: ['made_to_order', 'Draft'], sent: ['made_to_order', 'Se
 route('sales', async (_, params) => {
   const t = params.get('t') || (can('invoice') ? 'invoices' : 'quotes');
   const q = params.get('q') || '';
-  view.innerHTML = `<div class="row"><h1>Sales</h1><span class="spacer"></span>
-      ${can('quote') ? '<a class="btn" href="#/quote-new">＋ Quotation</a>' : ''}${can('invoice') ? '<a class="btn primary" href="#/invoice/new">＋ Invoice</a>' : ''}</div>
-    <div class="seg wide">${can('invoice') ? `<a href="#/sales?t=invoices" class="${t === 'invoices' ? 'on' : ''}">Invoices &amp; bills</a>` : ''}${can('quote') ? `<a href="#/sales?t=quotes" class="${t === 'quotes' ? 'on' : ''}">Quotations</a>` : ''}</div>
-    <form id="ss" class="searchbar"><input name="q" type="search" value="${esc(q)}" placeholder="Search number, customer or phone" autocomplete="off"></form><div id="sl"><p class="muted">Loading…</p></div>`;
+  const PILL = { 'available_now': '', 'made_to_order': 'gray', 'reserved': 'low', 'sold': 'blue', 'out_of_stock': 'out' };
+  const pill = ([k, l]) => `<span class="pill ${PILL[k] ?? 'gray'}">${l}</span>`;
+  const newBtn = t === 'quotes' ? '<a class="btn primary" href="#/quote-new">＋ Create quotation</a>' : '<a class="btn primary" href="#/invoice/new">＋ Create invoice</a>';
+  view.innerHTML = `${pageHead('Sales', 'Invoices and quotations in one place', `${can('quote') ? '<a class="btn" href="#/quote-new">＋ Quotation</a>' : ''}${can('invoice') ? '<a class="btn primary" href="#/invoice/new">＋ Invoice</a>' : ''}`)}
+    <div class="seg wide" style="margin-bottom:13px">${can('invoice') ? `<a href="#/sales?t=invoices" class="${t === 'invoices' ? 'on' : ''}">Invoices &amp; bills</a>` : ''}${can('quote') ? `<a href="#/sales?t=quotes" class="${t === 'quotes' ? 'on' : ''}">Quotations</a>` : ''}</div>
+    <div class="toolbar"><form id="ss" class="searchbox"><span class="search-icon">⌕</span><input name="q" type="search" value="${esc(q)}" placeholder="Search number, customer or phone…" autocomplete="off"></form></div>
+    <div id="sl" class="panel"><div class="empty">Loading…</div></div>`;
   const draw = async (qq) => {
     if (t === 'invoices') {
       const rows = await api('/invoices' + (qq ? '?q=' + encodeURIComponent(qq) : ''));
-      $('#sl').innerHTML = `<div class="list">${rows.map((r) => `<a class="item" href="#/invoice/${r.id}"><div class="grow"><div class="t">${r.number ? esc(r.number) : '<span class="muted">Draft</span>'} · ${esc(r.customer_name || 'Walk-in customer')}</div>
-        <div class="small muted">${r.kind === 'gst' ? 'GST invoice' : 'Simple bill'} · ${num(r.qty)} item(s) · ${esc(fmtDate(r.issued_at || r.created_at))}</div></div>
-        <div style="text-align:right">${badge(...INV_BADGE[r.status])}<div><b>${money(r.total)}</b></div></div></a>`).join('') || '<p class="empty">No invoices yet. Tap <b>＋ Invoice</b> to make one.</p>'}</div>`;
+      $('#sl').innerHTML = rows.length ? `<div class="doc-list">${rows.map((r) => `<a class="doc-row" href="#/invoice/${r.id}"><span class="doc-ic ${r.kind === 'gst' ? '' : 'simple'}">₹</span>
+        <span class="grow"><b>${r.number ? esc(r.number) : 'Draft'} · ${esc(r.customer_name || 'Walk-in customer')}</b><small>${r.kind === 'gst' ? 'GST invoice' : 'Simple bill'} · ${num(r.qty)} item(s) · ${esc(fmtDate(r.issued_at || r.created_at))}</small></span>
+        <span class="doc-amt">${pill(INV_BADGE[r.status])}<b>${money(r.total)}</b></span></a>`).join('')}</div>`
+        : emptyBox('₹', qq ? 'No invoices found' : 'No invoices yet', qq ? 'Try a different search.' : 'Start a new invoice to keep your sales organised.', qq || !can('invoice') ? '' : newBtn);
     } else {
       let rows = await api('/quotations');
-      if (qq) { const s = qq.toLowerCase(); rows = rows.filter((r) => [r.number, r.customer_name, r.customer_phone].some((v) => String(v || '').toLowerCase().includes(s))); }
-      $('#sl').innerHTML = `<div class="list">${rows.map((r) => `<a class="item" href="#/quotation/${r.id}"><div class="grow"><div class="t">${esc(r.number)} · ${esc(r.customer_name || '—')}</div>
-        <div class="small muted">${num(r.items)} item(s) · ${esc(fmtDate(r.created_at))}</div></div>
-        <div style="text-align:right">${badge(...(Q_BADGE[r.status] || ['made_to_order', r.status]))}<div><b>${money(r.total)}</b></div></div></a>`).join('') || '<p class="empty">No quotations yet.</p>'}</div>`;
+      if (qq) { const x = qq.toLowerCase(); rows = rows.filter((r) => [r.number, r.customer_name, r.customer_phone].some((v) => String(v || '').toLowerCase().includes(x))); }
+      $('#sl').innerHTML = rows.length ? `<div class="doc-list">${rows.map((r) => `<a class="doc-row" href="#/quotation/${r.id}"><span class="doc-ic quote">▤</span>
+        <span class="grow"><b>${esc(r.number)} · ${esc(r.customer_name || '—')}</b><small>${num(r.items)} item(s) · ${esc(fmtDate(r.created_at))}</small></span>
+        <span class="doc-amt">${pill(Q_BADGE[r.status] || ['made_to_order', r.status])}<b>${money(r.total)}</b></span></a>`).join('')}</div>`
+        : emptyBox('▤', qq ? 'No quotations found' : 'No quotations yet', qq ? 'Try a different search.' : 'Start a new quotation to keep your sales organised.', qq || !can('quote') ? '' : newBtn);
     }
   };
   $('#ss').q.oninput = debounce(() => draw($('#ss').q.value.trim()));
@@ -586,17 +601,24 @@ route('qr', async () => {
 
 // ---------------- More ----------------
 route('more', async () => {
-  view.innerHTML = `<h1>More</h1><div class="menu">
-    ${can('labels') ? '<a href="#/qr">QR stickers (20 per A4 sheet) <span>›</span></a>' : ''}
-    <a href="#/find">Showroom catalogue with photos <span>›</span></a>
-    <a href="#/scan">Scan a QR / barcode <span>›</span></a>
-    ${can('quote') ? '<a href="#/shortlists">Customer shortlists <span>›</span></a>' : ''}
-    ${can('enquiry') ? '<a href="#/enquiries">Enquiries &amp; incoming orders <span>›</span></a>' : ''}
-    <a href="#/ledger">Full stock ledger <span>›</span></a>
-    ${can('labels') ? '<a href="#/labels">Other label sizes &amp; barcodes <span>›</span></a>' : ''}
-    ${can('manage_settings') ? '<a href="#/settings">Shop details, GST &amp; settings <span>›</span></a><a href="#/locations">Locations <span>›</span></a>' : ''}
-    ${can('manage_users') ? '<a href="#/users">Staff &amp; passwords <span>›</span></a>' : ''}
-    <a href="#/password">Change my password <span>›</span></a>
-    <a href="#" id="logout">Sign out <span>›</span></a></div><p class="small muted">Signed in as ${esc(ME.name)} (${esc(ME.role)})</p>`;
+  const it = (href, ic, t, sub, id = '') => `<a class="more-item" href="${href}"${id ? ` id="${id}"` : ''}><span class="more-ic">${ic}</span><div>${t}<small>${sub}</small></div><span class="arrow">›</span></a>`;
+  view.innerHTML = `${pageHead('More', 'Tools and settings for your showroom')}<div class="more-grid">
+    ${can('labels') ? it('#/qr', '▦', 'QR stickers', 'Print product labels, 20 per A4 sheet') : ''}
+    ${it('#/find', '◫', 'Showroom catalogue', 'Browse products with photos')}
+    ${it('#/scan', '▣', 'Scan QR / barcode', 'Find a product quickly')}
+    ${can('quote') ? it('#/shortlists', '♡', 'Customer shortlists', 'Products your customers love') : ''}
+    ${can('enquiry') ? it('#/enquiries', '✉', 'Enquiries &amp; incoming orders', 'Keep new requests together') : ''}
+    ${it('#/ledger', '☰', 'Full stock ledger', 'Review every inventory change')}
+    ${can('labels') ? it('#/labels', '⌗', 'Other label sizes &amp; barcodes', 'Small tags, price labels and more') : ''}
+    ${can('manage_settings') ? it('#/settings', '⚙', 'Shop details &amp; settings', 'Business details, GST and preferences') + it('#/locations', '⌂', 'Locations', 'Manage showroom and godown locations') : ''}
+    ${can('manage_users') ? it('#/users', '☺', 'Staff &amp; passwords', 'Team access and roles') : ''}
+    ${it('#/password', '⚿', 'Change my password', 'Update your sign-in details')}
+    ${it('#', '⏻', 'Sign out', `Signed in as ${esc(ME.name)} (${esc(ME.role)})`, 'logout')}</div>`;
   $('#logout').onclick = async (e) => { e.preventDefault(); await api('/logout', { method: 'POST', body: {} }); ME = null; SETTINGS = null; current.set(null); location.hash = '#/login'; };
+});
+
+// Top-bar search → products list
+document.addEventListener('DOMContentLoaded', () => {
+  const f = document.getElementById('topsearch');
+  if (f) f.onsubmit = (e) => { e.preventDefault(); const v = f.q.value.trim(); location.hash = '#/products?status=' + (v ? '&q=' + encodeURIComponent(v) : ''); f.q.value = ''; f.q.blur(); };
 });

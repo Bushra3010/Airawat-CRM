@@ -9,3 +9,4 @@ public/vendor/
 .wrangler/
 .dev.vars
 dist/
+.design/

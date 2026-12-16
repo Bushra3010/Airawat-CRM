@@ -95,11 +95,12 @@ async function router() {
   }
   stopScanner();
   $('#tabs').hidden = !ME;
-  $('#who').innerHTML = ME ? `${esc(ME.name)}` : '';
+  $('#who').innerHTML = ME ? `<span class="avatar">${esc((ME.name || '?').trim()[0].toUpperCase())}</span><span class="user-name">${esc(ME.name)}</span>` : '';
+  $('#topsearch').hidden = !ME;
   renderCustbar();
   $('#scanbtn').hidden = !ME;
   if (ME) $('[data-tab=sales]').hidden = !(can('invoice') || can('quote'));
-  const tab = { product: 'products', piece: 'products', edit: 'products', find: 'products', ledger: 'stock', invoice: 'sales', 'quote-new': 'sales', quotation: 'sales', quotations: 'sales', shortlists: 'sales', shortlist: 'sales' }[name] || name;
+  const tab = { product: 'products', piece: 'products', edit: 'products', find: 'products', ledger: 'stock', invoice: 'sales', 'quote-new': 'sales', quotation: 'sales', quotations: 'sales', shortlists: 'sales', shortlist: 'sales' }[name] || (routes[name] ? name : 'home');
   $$('#tabs a').forEach((a) => a.classList.toggle('on', a.dataset.tab === tab || (a.dataset.tab === 'more' && !['home', 'products', 'stock', 'sales'].includes(tab))));
   const fn = routes[name] || routes.home;
   view.innerHTML = '<p class="muted">Loading…</p>';

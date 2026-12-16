@@ -3,25 +3,32 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-  <meta name="theme-color" content="#e0232a">
+  <meta name="theme-color" content="#ffffff">
+  <meta name="color-scheme" content="light">
   <title>Airawat Showroom</title>
   <link rel="icon" href="/mark.png">
   <link rel="apple-touch-icon" href="/mark.png">
   <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/theme.css">
 </head>
 <body>
   <header class="top">
-    <a href="#/home" class="brand"><img src="/mark.png" alt=""><span>AIRAWAT <b>SHOWROOM</b></span></a>
+    <a href="#/home" class="brand"><span class="brand-mark"><img src="/mark.png" alt=""></span><span>AIRAWAT <b>SHOWROOM</b></span></a>
     <div id="custbar" class="custbar" hidden></div>
-    <div class="who" id="who"></div>
+    <span class="top-spacer"></span>
+    <form class="searchbox topsearch" id="topsearch" role="search" hidden><span class="search-icon" aria-hidden="true">⌕</span><input name="q" placeholder="Search products…" aria-label="Search products" autocomplete="off"></form>
     <a href="#/scan" class="topbtn" id="scanbtn" hidden aria-label="Scan QR or barcode" title="Scan QR / barcode">▣</a>
+    <div class="who" id="who"></div>
   </header>
   <nav class="tabs" id="tabs" hidden>
-    <a href="#/home" data-tab="home"><span class="ic">⌂</span>Home</a>
-    <a href="#/products" data-tab="products"><span class="ic">▤</span>Products</a>
-    <a href="#/stock" data-tab="stock"><span class="ic">⇅</span>Stock</a>
-    <a href="#/sales" data-tab="sales"><span class="ic">₹</span>Sales</a>
-    <a href="#/more" data-tab="more"><span class="ic">≡</span>More</a>
+    <div class="nav-label">Workspace</div>
+    <a href="#/home" data-tab="home"><span class="ic">⌂</span><span class="label">Home</span></a>
+    <a href="#/products" data-tab="products"><span class="ic">▦</span><span class="label">Products</span></a>
+    <a href="#/stock" data-tab="stock"><span class="ic">↕</span><span class="label">Stock</span></a>
+    <a href="#/sales" data-tab="sales"><span class="ic">₹</span><span class="label">Sales</span></a>
+    <div class="nav-label">Tools</div>
+    <a href="#/more" data-tab="more"><span class="ic">☷</span><span class="label">More</span></a>
+    <div class="aside-bottom"><b>Showroom workspace</b>Inventory and sales at a glance</div>
   </nav>
   <main id="view" tabindex="-1"></main>
   <div id="sheet" class="sheet" hidden><div class="sheet-bg" data-close></div><div class="sheet-body" role="dialog" aria-modal="true"></div></div>
