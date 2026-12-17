@@ -11,15 +11,22 @@ let ME = null;
 let LOCS = [];
 const can = (p) => !!ME && ME.permissions.includes(p);
 
+// Bumped on every screen change. A GET that answers after the user has moved to another
+// screen is dropped (never resolves), so a slow old screen can't draw over the new one.
+let NAV = 0;
+const stale = () => new Promise(() => {});
 async function api(path, { method = 'GET', body, raw } = {}) {
+  const nav = NAV;
   const res = await fetch('/api' + path, {
     method, credentials: 'same-origin',
     headers: body !== undefined ? { 'Content-Type': 'application/json' } : {},
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
   if (res.status === 401 && path !== '/login') { ME = null; location.hash = '#/login'; throw new Error('Please sign in'); }
+  if (method === 'GET' && nav !== NAV) return stale();
   if (raw) { if (!res.ok) throw new Error((await res.json()).error); return res; }
   const data = await res.json().catch(() => ({}));
+  if (method === 'GET' && nav !== NAV) return stale();
   if (!res.ok) { const e = new Error(data.error || 'Request failed'); e.data = data; throw e; }
   return data;
 }
@@ -83,6 +90,7 @@ function renderCustbar() {
 const routes = {};
 function route(name, fn) { routes[name] = fn; }
 async function router() {
+  const my = ++NAV;
   const [pathPart, qs] = location.hash.replace(/^#\/?/, '').split('?');
   const [name, arg] = pathPart.split('/');
   const params = new URLSearchParams(qs || '');
@@ -104,8 +112,8 @@ async function router() {
   $$('#tabs a').forEach((a) => a.classList.toggle('on', a.dataset.tab === tab || (a.dataset.tab === 'more' && !['home', 'products', 'stock', 'sales'].includes(tab))));
   const fn = routes[name] || routes.home;
   view.innerHTML = '<p class="muted">Loading…</p>';
-  try { await fn(arg, params); } catch (e) { if (ME) view.innerHTML = `<div class="notice bad">${esc(e.message)}</div>`; }
-  window.scrollTo(0, 0);
+  try { await fn(arg, params); } catch (e) { if (ME && my === NAV) view.innerHTML = `<div class="notice bad">${esc(e.message)}</div>`; }
+  if (my === NAV) window.scrollTo(0, 0);
 }
 window.addEventListener('hashchange', router);
 
