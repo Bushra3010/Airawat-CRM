@@ -287,13 +287,14 @@ async function listInvoices(db, { status, q } = {}) {
     ORDER BY i.id DESC LIMIT 200`, [status || null, like]);
 }
 
-/** One row per product: what is in stock, available, reserved, received and sold overall. */
-async function inventory(db, { q, status } = {}) {
+/** One row per product: what is in stock, available, reserved, received and sold overall. Sorted by SKU, or by vendor then SKU.
+ * Vendor is internal: it is only returned (and only sorts) when includeCost is set. */
+async function inventory(db, { q, status, sort } = {}, { includeCost = false } = {}) {
   const like = q ? `%${String(q).trim()}%` : null;
-  const rows = await db.query(`SELECT id, name, variant_label, sku, category, tracking, selling_price, low_stock_at, made_to_order, hsn, gst_rate FROM products
+  const rows = await db.query(`SELECT id, name, variant_label, sku, category, vendor, tracking, mrp, selling_price, low_stock_at, made_to_order, hsn, gst_rate FROM products
     WHERE active = 1 AND ($1::text IS NULL OR name ILIKE $1 OR sku ILIKE $1 OR internal_code ILIKE $1 OR COALESCE(category,'') ILIKE $1 OR COALESCE(variant_label,'') ILIKE $1
       OR EXISTS (SELECT 1 FROM pieces pc WHERE pc.product_id = products.id AND pc.piece_code ILIKE $1))
-    ORDER BY name, variant_label NULLS FIRST LIMIT 1000`, [like]);
+    ORDER BY ${sort === 'vendor' && includeCost ? "UPPER(NULLIF(TRIM(vendor), '')) NULLS LAST, " : ''}UPPER(sku) COLLATE "C", id LIMIT 1000`, [like]);
   if (!rows.length) return [];
   const ids = rows.map((r) => r.id);
   const [avail, moves, photos, s] = await Promise.all([
@@ -311,7 +312,7 @@ async function inventory(db, { q, status } = {}) {
     const lowAt = p.low_stock_at ?? lowDefault;
     const low = a.totals.available > 0 && a.totals.available <= lowAt;
     return {
-      id: p.id, name: p.name, variant_label: p.variant_label, sku: p.sku, category: p.category, tracking: p.tracking, price: p.selling_price,
+      id: p.id, name: p.name, variant_label: p.variant_label, sku: p.sku, category: p.category, tracking: p.tracking, mrp: p.mrp, price: p.selling_price, ...(includeCost ? { vendor: p.vendor } : {}),
       hsn: p.hsn, gst_rate: p.gst_rate, photo: photos.product.get(p.id) || null,
       in_stock: a.totals.physical, available: a.totals.available, reserved: a.totals.reserved, damaged: a.totals.damaged, display: a.totals.display,
       received: m.received, sold: Math.max(0, m.out - m.returned), status: a.status, low,

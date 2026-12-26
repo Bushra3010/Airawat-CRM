@@ -12,6 +12,7 @@ const QRCode = require('qrcode');
 const PDFDocument = require('pdfkit');
 const { code128Bars, code128Modules } = require('./codes');
 const { dims } = require('./catalog');
+const { discountPct } = require('./pricing');
 const ZX = require('@zxing/library');
 
 /**
@@ -67,28 +68,48 @@ const DEFAULT_TEMPLATES = [
 
 const fmtPrice = (n) => `Rs. ${Math.round(n).toLocaleString('en-IN')}`;
 
+/** Price fields for a label. MRP and discount only when something is actually taken off. */
+function prices(opts, mrp, price) {
+  const off = opts.show_price ? discountPct(mrp, price) : null;
+  return { price: opts.show_price ? price : null, mrp: off ? mrp : null, discount: off };
+}
+
+// Approximate Helvetica-Bold width in em, to keep one-line prices from being cut off.
+const emWidth = (s) => [...s].reduce((w, c) => w + (/[0-9]/.test(c) ? 0.556 : /[A-Z%]/.test(c) ? 0.8 : /[ .,]/.test(c) ? 0.28 : 0.56), 0);
+const fitSize = (s, size, widthMm) => Math.min(size, widthMm / (emWidth(s) * PT_MM));
+
+/** "MRP Rs. 20,000  -20%" above the price after discount; just the price when there is no discount. */
+function priceLines(data, scale, widthMm) {
+  if (data.price == null) return [];
+  const line = (key, s, size) => ({ key, text: s, size: fitSize(s, size * scale, widthMm), bold: true });
+  return [
+    data.discount ? line('mrp', `MRP ${fmtPrice(data.mrp)}  -${data.discount}%`, 7) : null,
+    line('price', fmtPrice(data.price), 9),
+  ].filter(Boolean);
+}
+
 /** Whitelisted label content for a product or piece. */
 async function labelData(db, { type, id }, opts, baseUrl, businessName) {
   if (type === 'piece') {
     const pc = await db.one('SELECT id, piece_code, public_token, mfr_barcode, selling_price, product_id, finish_note FROM pieces WHERE id = $1', [id]);
     if (!pc) throw Object.assign(new Error(`Piece ${id} not found`), { status: 404 });
-    const p = await db.one('SELECT name, variant_label, sku, selling_price, short_specs, length_cm, width_cm, height_cm, material, finish FROM products WHERE id = $1', [pc.product_id]);
+    const p = await db.one('SELECT name, variant_label, sku, mrp, selling_price, short_specs, length_cm, width_cm, height_cm, material, finish FROM products WHERE id = $1', [pc.product_id]);
     return {
       business: businessName, name: p.variant_label ? `${p.name} — ${p.variant_label}` : p.name, sku: p.sku,
       piece_code: opts.show_piece_id === false ? null : pc.piece_code,
       barcode: (opts.use_mfr && pc.mfr_barcode) || pc.piece_code,
       qr: `${baseUrl}/p/${pc.public_token}`,
-      price: opts.show_price ? (pc.selling_price ?? p.selling_price) : null,
+      ...prices(opts, p.mrp, pc.selling_price ?? p.selling_price),
       specs: opts.show_specs ? (p.short_specs || [dims(p), p.material, pc.finish_note || p.finish].filter(Boolean).join(' · ')) : null,
     };
   }
-  const p = await db.one('SELECT name, variant_label, sku, internal_code, public_token, mfr_barcode, selling_price, short_specs, length_cm, width_cm, height_cm, material, finish FROM products WHERE id = $1', [id]);
+  const p = await db.one('SELECT name, variant_label, sku, internal_code, public_token, mfr_barcode, mrp, selling_price, short_specs, length_cm, width_cm, height_cm, material, finish FROM products WHERE id = $1', [id]);
   if (!p) throw Object.assign(new Error(`Product ${id} not found`), { status: 404 });
   return {
     business: businessName, name: p.variant_label ? `${p.name} — ${p.variant_label}` : p.name, sku: p.sku, piece_code: null,
     barcode: (opts.use_mfr && p.mfr_barcode) || p.internal_code,
     qr: `${baseUrl}/p/${p.public_token}`,
-    price: opts.show_price ? p.selling_price : null,
+    ...prices(opts, p.mrp, p.selling_price),
     specs: opts.show_specs ? (p.short_specs || [dims(p), p.material, p.finish].filter(Boolean).join(' · ')) : null,
   };
 }
@@ -161,7 +182,7 @@ function layoutLabel(data, tpl, opts = {}) {
     { key: 'name', text: data.name, size: 8 * scale, bold: true, lines: 2 },
     { key: 'sku', text: `SKU ${data.sku}`, size: 6 * scale },
     data.piece_code ? { key: 'piece', text: `Piece ID ${data.piece_code}`, size: 6 * scale, bold: true } : null,
-    data.price != null ? { key: 'price', text: fmtPrice(data.price), size: 9 * scale, bold: true } : null,
+    ...priceLines(data, scale, leftW),
     data.specs ? { key: 'specs', text: data.specs, size: 5.5 * scale, lines: 2, optional: true } : null,
   ].filter(Boolean);
   const height = (l, n) => l.size * PT_MM * 1.22 * n;
@@ -203,7 +224,7 @@ function layoutStacked(data, tpl) {
   const below = [
     { key: 'name', text: data.name, size: 7.5 * scale, bold: true, lines: 2 },
     { key: 'sku', text: data.piece_code ? `${data.sku} · ${data.piece_code}` : `SKU ${data.sku}`, size: 6 * scale, bold: !!data.piece_code },
-    data.price != null ? { key: 'price', text: fmtPrice(data.price), size: 9 * scale, bold: true } : null,
+    ...priceLines(data, scale, innerW),
   ].filter(Boolean);
   const gap = 2;   // white space between the QR and the text (quiet zone)
   const textH = lh(top.size) + below.reduce((s, l) => s + lh(l.size, l.lines || 1), 0) + 2 * gap;

@@ -351,6 +351,12 @@ function galleryHtml(photos, pieceView) {
   return `<div class="gallery">${photos.map((ph) => `<figure><img src="${esc(ph.url)}" alt="" loading="lazy">${pieceView ? `<figcaption>${ph.exact_piece ? 'This exact piece' : 'Same design'}</figcaption>` : ''}${!ph.is_public ? '<figcaption style="left:auto;right:8px">Internal</figcaption>' : ''}</figure>`).join('')}</div>${photos.length > 1 ? `<div class="small muted">${photos.length} photos — swipe</div>` : ''}`;
 }
 
+/** Discount % from MRP and the price after discount; null when nothing is taken off (same as src/pricing.js). */
+function discountOf(mrp, price) {
+  if (mrp == null || price == null || !(mrp > 0) || price >= mrp) return null;
+  return Math.round(((mrp - price) / mrp) * 1000) / 10 || null;
+}
+const mrpHtml = (mrp, price) => { const d = discountOf(mrp, price); return d ? `<span class="mrp"><s>${money(mrp)}</s> <b>-${d}%</b></span>` : ''; };
 function costHtml(price, cost) {
   if (cost === undefined || cost === null) return '';
   const m = price ? Math.round(((price - cost) / price) * 100) : null;
@@ -377,7 +383,7 @@ route('product', async (id, params) => {
   <div class="d-info">
     <div class="row">${badge(a.status, p.status_label)}<span class="small muted mono">${esc(p.sku)} · ${esc(p.internal_code)}${p.mfr_barcode ? ' · Mfr ' + esc(p.mfr_barcode) : ''}</span></div>
     <h1>${esc(p.name)}${p.variant_label ? ` <span class="muted">— ${esc(p.variant_label)}</span>` : ''}</h1>
-    <div class="price">${money(p.selling_price)}</div>
+    <div class="price">${money(p.selling_price)} ${mrpHtml(p.mrp, p.selling_price)}</div>
     ${costHtml(p.selling_price, p.cost_price)}
     ${a.expected ? `<div class="notice info">Expected availability: <b>${esc(a.expected.date)}</b> (${a.expected.source === 'made_to_order' ? `made to order, ~${a.expected.lead_time_days} days` : `incoming ${esc(a.expected.source)}, ${a.expected.qty} pcs`})</div>` : ''}
     ${t.display && !t.available ? '<div class="notice">Only showroom display stock — not for sale unless released for sale.</div>' : ''}
@@ -791,12 +797,12 @@ route('labels', async (_, params) => {
   const saved = (() => { try { return JSON.parse(localStorage.getItem('ahs_label_opts') || '{}'); } catch { return {}; } })();
   view.innerHTML = `<h1>Barcode &amp; QR labels</h1>
     <p class="small muted">Internal codes are Code 128 / QR identifiers for this business only — they are not GS1/EAN retail barcodes. Purchase cost and margin are never printed.</p>
-    <form id="la" class="row"><input name="code" placeholder="Scan / type code, SKU or search name" style="flex:1"><button class="btn">Add</button></form>
+    <form id="la" class="row"><input name="code" placeholder="Scan / type code, SKU or search name" style="flex:1"><button class="btn">Add</button><button type="button" class="btn primary" id="lmany">Choose products</button></form>
     <div class="list" id="litems" style="margin-top:10px"></div>
     <div class="card"><label>Label size<select id="tpl">${tpls.map((t) => `<option value="${t.id}" ${saved.template_id === t.id ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select></label>
       <div class="grid2"><label>Codes<select id="content"><option value="both">Barcode + QR</option><option value="barcode">Barcode only</option><option value="qr">QR only</option></select></label>
       <label id="startw">Start at label #<input id="start" type="number" min="1" value="1"></label></div>
-      <label class="check"><input type="checkbox" id="price"> Print selling price</label>
+      <label class="check"><input type="checkbox" id="price"> Print price (MRP, discount % and price after discount)</label>
       <label class="check"><input type="checkbox" id="specs"> Print short specifications</label>
       <label class="check"><input type="checkbox" id="pid" checked> Print piece ID on piece labels</label>
       <label class="check"><input type="checkbox" id="mfr"> Use manufacturer barcode where one exists</label>
@@ -808,8 +814,13 @@ route('labels', async (_, params) => {
       <label>Width mm<input name="width_mm" type="number" step="0.1" required></label><label>Height mm<input name="height_mm" type="number" step="0.1" required></label>
       <label>Columns<input name="cols" type="number"></label><label>Rows<input name="rows" type="number"></label><label>Top margin mm<input name="margin_top_mm" type="number" step="0.1"></label><label>Left margin mm<input name="margin_left_mm" type="number" step="0.1"></label>
       <label>Gap across mm<input name="gap_x_mm" type="number" step="0.1"></label><label>Gap down mm<input name="gap_y_mm" type="number" step="0.1"></label></div><button class="btn primary" style="margin-top:8px">Save size</button></form></details>` : ''}`;
+  if (!saved.template_id) {   // first use: a size wide enough for a barcode that scans
+    const wide = tpls.find((t) => t.layout === 'a4' && t.width_mm >= 60);
+    if (wide) $('#tpl').value = wide.id;
+  }
   if (saved.content) $('#content').value = saved.content;
-  ['price', 'specs', 'mfr'].forEach((k) => { if (saved[k]) $('#' + k).checked = true; });
+  ['price', 'specs', 'mfr'].forEach((k) => { if (saved[k] ?? k === 'price') $('#' + k).checked = true; });
+  $('#lmany').onclick = async () => { (await pickProducts('Labels for which products?')).forEach(labelAdd); drawItems(); };
   const tplOf = () => tpls.find((t) => t.id === Number($('#tpl').value));
   const syncTpl = () => { $('#startw').hidden = tplOf().layout !== 'a4'; $('#zpl').hidden = tplOf().layout !== 'thermal'; };
   $('#tpl').onchange = syncTpl; syncTpl();
@@ -902,7 +913,8 @@ route('edit', async (id) => {
     ${isNew ? '' : `<p class="small muted">Internal code <b class="mono">${esc(p.internal_code)}</b> and the customer QR link never change, so printed labels stay valid when names, prices or locations change.</p>`}
     <form id="pf" class="card">
       ${f('name', 'Product name', 'text', 'required placeholder="e.g. Brass Ganesha Idol — Medium"')}
-      <div class="grid2"><label>Category<input name="category" value="${esc(p.category ?? '')}" list="cats" placeholder="e.g. Statues"></label>${f('selling_price', 'Selling price ₹', 'number', 'step="0.01" inputmode="decimal"')}</div>
+      <div class="grid2"><label>Category<input name="category" value="${esc(p.category ?? '')}" list="cats" placeholder="e.g. Statues"></label>${f('mrp', 'MRP ₹', 'number', 'step="0.01" min="0" inputmode="decimal" placeholder="Before discount"')}</div>
+      <div class="grid2"><label>Discount %<input id="disc" type="number" step="any" min="0" max="99.9" inputmode="decimal" value="${discountOf(p.mrp, p.selling_price) ?? ''}" placeholder="e.g. 20"></label>${f('selling_price', 'Price after discount ₹', 'number', 'step="0.01" min="0" inputmode="decimal"')}</div>
       <datalist id="cats"></datalist>
       <label>How do you count this product?<select name="tracking" ${!isNew && (p.availability.totals.physical || p.pieces.length) ? 'disabled title="Cannot change once stock exists"' : ''}>
         <option value="sku" ${p.tracking === 'sku' ? 'selected' : ''}>By quantity — all pieces are the same (e.g. 10 idols)</option>
@@ -940,6 +952,13 @@ route('edit', async (id) => {
   const [all, fac] = await Promise.all([api('/search?q=&limit=500'), api('/facets')]);
   $('#cats').innerHTML = fac.categories.map((c) => `<option value="${esc(c)}">`).join('');
   $('[name=parent_id]').innerHTML += all.filter((x) => x.id !== Number(id)).map((x) => `<option value="${x.id}" ${p.parent_id === x.id ? 'selected' : ''}>${esc(x.name)}${x.variant_label ? ' — ' + esc(x.variant_label) : ''} (${esc(x.sku)})</option>`).join('');
+  // MRP, discount % and final price stay in step: typing a price works out the %, typing a % works out the price
+  const mrpI = $('[name=mrp]'), discI = $('#disc'), priceI = $('[name=selling_price]');
+  const fromDisc = () => { if (mrpI.value && discI.value !== '') priceI.value = Math.round(mrpI.value * (100 - discI.value)) / 100; };
+  const fromPrice = () => { discI.value = mrpI.value && priceI.value ? discountOf(Number(mrpI.value), Number(priceI.value)) ?? '' : ''; };
+  discI.oninput = fromDisc;
+  priceI.oninput = fromPrice;
+  mrpI.oninput = () => (discI.value !== '' ? fromDisc() : fromPrice());
   $('[name=mfr_barcode]').onchange = async (e) => {
     const v = e.target.value.trim(); if (!v) { $('#mfrmsg').textContent = ''; return; }
     const r = await api(`/barcode-check?code=${encodeURIComponent(v)}${isNew ? '' : '&type=product&id=' + id}`);
@@ -950,7 +969,8 @@ route('edit', async (id) => {
     const body = formData(e.target);
     const opening = { qty: Number(body.opening_qty || 0), loc: Number(body.opening_loc || 0) };
     delete body.opening_qty; delete body.opening_loc;
-    for (const k of ['length_cm', 'width_cm', 'height_cm', 'selling_price', 'cost_price', 'lead_time_days', 'parent_id', 'gst_rate', 'low_stock_at']) body[k] = body[k] === '' ? null : Number(body[k]);
+    for (const k of ['length_cm', 'width_cm', 'height_cm', 'mrp', 'selling_price', 'cost_price', 'lead_time_days', 'parent_id', 'gst_rate', 'low_stock_at']) body[k] = body[k] === '' ? null : Number(body[k]);
+    if (body.mrp != null && body.selling_price == null) body.selling_price = body.mrp;
     if ($('[name=tracking]').disabled) delete body.tracking;
     if (isNew && !body.sku) {
       const ini = body.name.toUpperCase().replace(/[^A-Z0-9 ]/g, ' ').split(/\s+/).filter(Boolean).slice(0, 3).map((w) => w.slice(0, 3)).join('-') || 'ITEM';

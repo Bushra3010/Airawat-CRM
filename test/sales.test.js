@@ -92,6 +92,9 @@ test('a quotation becomes an invoice with the same lines', async () => {
 
 test('inventory and dashboard show in, out and sold; storekeepers cannot bill', async () => {
   const r = await manager.get('/inventory');
+  const skus = r.body.map((x) => x.sku.toUpperCase());
+  assert.ok(skus.length > 1);
+  assert.deepEqual(skus, [...skus].sort(), 'products are listed in SKU order');
   assert.equal(r.status, 200);
   const g = r.body.find((x) => x.id === P().ganesha);
   assert.equal(g.sold, 3, "6 out, 3 returned by the cancelled invoice"); assert.ok(g.available >= 0);

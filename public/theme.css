@@ -283,3 +283,15 @@ a.stat:hover { transform: translateY(-2px); box-shadow: 0 10px 25px #333b641a; }
   .top, .tabs { display: none !important; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+
+/* MRP, multi-select and sorting */
+.mrp { display: block; font-size: 11.5px; font-weight: 500; color: var(--muted); white-space: nowrap; }
+.mrp b { color: #168b72; }
+.price .mrp { display: inline; font-size: 14px; }
+.pick-cell { display: flex; align-items: center; gap: 12px; }
+.pick-cell input, .pickline input { width: 18px; height: 18px; min-height: 0; flex: 0 0 18px; margin: 0; }
+.pickline { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; margin: 0 0 12px 17px; min-height: 34px; }
+.pickline .check { margin: 0; }
+.sortsel { width: auto; margin: 0; }
+.pickbar { position: sticky; bottom: 0; background: #fff; padding: 10px 0 0; margin-top: 10px; }
+@media (min-width: 651px) { .prod-table th, .prod-table td { padding-left: 10px; padding-right: 10px; } .prod-table th:first-child, .prod-table td:first-child { padding-left: 17px; } }

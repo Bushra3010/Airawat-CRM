@@ -89,6 +89,50 @@ function pickProduct(title = 'Choose a product') {
   });
 }
 
+/** Like pickProduct, but tick as many as needed. Ticks are kept while searching. Resolves with a list of rows. */
+function pickProducts(title) {
+  return new Promise((resolve) => {
+    const b = sheet.open(`<h2>${esc(title)}</h2>
+      <form id="pmf"><input id="pm" placeholder="Type name or SKU" autocomplete="off" autocapitalize="none" enterkeyhint="search"></form>
+      <label class="check"><input type="checkbox" id="pmall"> <span id="pmalln">Select all</span></label>
+      <div id="pmr" class="list picklist"><p class="muted small">Loading…</p></div>
+      <div class="row pickbar"><button type="button" class="btn" data-close>Cancel</button><span class="spacer"></span><button type="button" class="btn primary" id="pmok" disabled>Add</button></div>`);
+    const chosen = new Map();
+    let done = false, rows = [];
+    sheet.onclose = () => { if (!done) resolve([]); };
+    const sync = () => {
+      $('#pmok', b).disabled = !chosen.size;
+      $('#pmok', b).textContent = chosen.size ? `Add ${num(chosen.size)} product${chosen.size > 1 ? 's' : ''}` : 'Add';
+      $('#pmall', b).checked = rows.length > 0 && rows.every((r) => chosen.has(r.id));
+      $('#pmalln', b).textContent = `Select all (${num(rows.length)})`;
+    };
+    let seq = 0;
+    const draw = async () => {
+      const mine = ++seq;
+      const got = await api('/inventory?q=' + encodeURIComponent($('#pm', b).value.trim())).catch(() => []);
+      if (mine !== seq || done || !$('#pmr', b)) return;
+      rows = got;
+      $('#pmr', b).innerHTML = rows.map((r) => `<label class="item check"><input type="checkbox" data-pick="${r.id}" ${chosen.has(r.id) ? 'checked' : ''}>
+        <div class="grow"><div class="t">${esc(pname(r))}</div><div class="small muted mono">${esc(r.sku)}</div></div><b>${money(r.price)}</b></label>`).join('') || '<p class="empty">Nothing found.</p>';
+      sync();
+    };
+    $('#pmr', b).onchange = (e) => {
+      const r = rows.find((x) => x.id === Number(e.target.dataset.pick)); if (!r) return;
+      if (e.target.checked) chosen.set(r.id, r); else chosen.delete(r.id);
+      sync();
+    };
+    $('#pmall', b).onchange = (e) => {
+      rows.forEach((r) => (e.target.checked ? chosen.set(r.id, r) : chosen.delete(r.id)));
+      $$('[data-pick]', b).forEach((x) => { x.checked = e.target.checked; });
+      sync();
+    };
+    $('#pm', b).oninput = debounce(draw);
+    $('#pmf', b).onsubmit = (e) => { e.preventDefault(); draw(); };
+    $('#pmok', b).onclick = () => { done = true; sheet.close(); resolve([...chosen.values()]); };
+    draw();
+  });
+}
+
 // ---------------- stock in / out ----------------
 const locSelect = (name, filter, sel) => {
   const list = LOCS.filter(filter || (() => true));
@@ -242,26 +286,44 @@ route('home', async (_, params) => {
 });
 
 // ---------------- Products (inventory list) ----------------
+const picked = new Map();   // products ticked for stickers; kept while searching and filtering
 route('products', async (_, params) => {
   const status = params.get('status') || '';
   const q = params.get('q') || '';
+  let sort = can('view_cost') && localStorage.getItem('ahs_sort') === 'vendor' ? 'vendor' : 'sku';
   const filters = [['', 'All'], ['in', 'In stock'], ['low', 'Running low'], ['out', 'Out of stock']];
-  view.innerHTML = `${pageHead('Products', '<span id="pcount">Your catalogue and stock</span>', can('manage_products') ? '<a class="btn primary" href="#/edit/new">＋ Add product</a>' : '')}
+  view.innerHTML = `${pageHead('Products', '<span id="pcount">Your catalogue and stock</span>', can('manage_products') ? '<a class="btn" href="#/import">⇪ Import Excel</a><a class="btn primary" href="#/edit/new">＋ Add product</a>' : '')}
     <div class="toolbar"><form id="ps" class="searchbox"><span class="search-icon">⌕</span><input name="q" value="${esc(q)}" placeholder="Search name, SKU or category…" type="search" autocomplete="off"></form>
       <div class="seg">${filters.map(([k, l]) => `<a href="#/products?status=${k}${q ? '&q=' + encodeURIComponent(q) : ''}" class="${k === status ? 'on' : ''}">${l}</a>`).join('')}</div>
-      <a class="btn" href="#/scan" aria-label="Scan QR" title="Scan QR / barcode">▣ Scan</a></div>
+      <a class="btn" href="#/scan" aria-label="Scan QR" title="Scan QR / barcode">▣ Scan</a>
+      ${can('view_cost') ? `<select id="psort" class="sortsel" aria-label="Sort products"><option value="sku">Sort: SKU</option><option value="vendor" ${sort === 'vendor' ? 'selected' : ''}>Sort: Vendor</option></select>` : ''}</div>
+    ${can('labels') ? `<div class="pickline"><label class="check"><input type="checkbox" id="pall"> Select all</label><span id="pickn" class="small muted">Tick products to print their stickers together</span>
+      <span id="pickact" hidden><button class="btn sm primary" id="pqr">Print stickers</button> <button class="btn sm" id="pbar">Barcode labels</button> <button class="btn sm" id="pclr">Clear</button></span></div>` : ''}
     <div id="inv" class="panel"><div class="empty">Loading…</div></div>`;
+  let rows = [];
+  const syncPick = () => {
+    if (!can('labels')) return;
+    $('#pall').checked = rows.length > 0 && rows.every((r) => picked.has(r.id));
+    $('#pickact').hidden = !picked.size;
+    $('#pickn').textContent = picked.size ? `${num(picked.size)} selected` : 'Tick products to print their stickers together';
+  };
   const pill = (r) => (!r.available ? '<span class="pill out">Out of stock</span>' : r.low ? '<span class="pill low">Running low</span>' : '<span class="pill">In stock</span>');
   const draw = async (qq) => {
-    const rows = await api(`/inventory?status=${status}&q=${encodeURIComponent(qq)}`);
+    rows = await api(`/inventory?status=${status}&sort=${sort}&q=${encodeURIComponent(qq)}`);
     const tot = rows.reduce((t, r) => ({ a: t.a + r.available, i: t.i + r.in_stock, s: t.s + r.sold }), { a: 0, i: 0, s: 0 });
     $('#pcount').textContent = rows.length ? `${num(rows.length)} items · ${num(tot.a)} available · ${num(tot.i)} in stock · ${num(tot.s)} sold` : 'Your catalogue and stock';
     const acts = (r) => `${can('receive') ? `<button class="btn sm" data-in="${r.id}" title="Stock in">＋ In</button>` : ''}${can('dispatch') ? `<button class="btn sm" data-out="${r.id}" title="Stock out" ${r.available ? '' : 'disabled'}>－ Out</button>` : ''}${can('labels') ? `<button class="btn sm" data-qr="${r.id}" title="Print QR sticker">QR</button>` : ''}`;
     $('#inv').innerHTML = rows.length ? `<div class="table-wrap"><table class="data-table prod-table"><thead><tr><th>Product</th><th>Category</th><th class="n">Available</th><th class="n">In stock</th><th class="n">Sold</th><th class="n">Price</th><th>Status</th><th></th></tr></thead><tbody>
-      ${rows.map((r) => `<tr><td><a class="prod-cell" href="#/product/${r.id}"><img src="${photo(r.photo)}" alt=""><span><div class="product-name">${esc(pname(r))}</div><div class="sku">${esc(r.sku)}${r.tracking === 'piece' ? ' · unique pieces' : ''}</div></span></a></td>
+      ${rows.map((r) => `<tr><td><div class="pick-cell">${can('labels') ? `<input type="checkbox" data-pick="${r.id}" ${picked.has(r.id) ? 'checked' : ''} aria-label="Select ${esc(pname(r))}">` : ''}<a class="prod-cell" href="#/product/${r.id}"><img src="${photo(r.photo)}" alt=""><span><div class="product-name">${esc(pname(r))}</div><div class="sku">${esc(r.sku)}${r.tracking === 'piece' ? ' · unique pieces' : ''}</div>${sort === 'vendor' ? `<div class="sku">Vendor: ${esc(r.vendor || '—')}</div>` : ''}</span></a></div></td>
         <td>${esc(r.category || '—')}</td><td class="n"><b>${num(r.available)}</b>${r.reserved ? `<div class="sku">${num(r.reserved)} reserved</div>` : ''}</td><td class="n">${num(r.in_stock)}</td><td class="n">${num(r.sold)}</td>
-        <td class="n">${money(r.price)}</td><td>${pill(r)}</td><td class="acts">${acts(r)}</td></tr>`).join('')}</tbody></table></div>`
+        <td class="n">${money(r.price)}${mrpHtml(r.mrp, r.price)}</td><td>${pill(r)}</td><td class="acts">${acts(r)}</td></tr>`).join('')}</tbody></table></div>`
       : emptyBox('⌕', q || status ? 'No products found' : 'No products yet', q || status ? 'Try a different search or filter.' : 'Add your first product to get started.', can('manage_products') && !q && !status ? '<a class="btn primary" href="#/edit/new">＋ Add product</a>' : '');
+    syncPick();
+    $('#inv').onchange = (e) => {
+      const r = rows.find((x) => x.id === Number(e.target.dataset.pick)); if (!r) return;
+      if (e.target.checked) picked.set(r.id, r); else picked.delete(r.id);
+      syncPick();
+    };
     $('#inv').onclick = (e) => {
       const x = e.target.closest('[data-in],[data-out],[data-qr]');
       if (!x) return;
@@ -273,6 +335,14 @@ route('products', async (_, params) => {
   };
   $('#ps').q.oninput = debounce(() => { const v = $('#ps').q.value.trim(); history.replaceState(null, '', `#/products?status=${status}${v ? '&q=' + encodeURIComponent(v) : ''}`); draw(v); });
   $('#ps').onsubmit = (e) => { e.preventDefault(); draw(e.target.q.value.trim()); };
+  if ($('#psort')) $('#psort').onchange = (e) => { sort = e.target.value; try { localStorage.setItem('ahs_sort', sort); } catch { /* private mode */ } draw($('#ps').q.value.trim()); };
+  if (can('labels')) {
+    const redraw = () => { $$('#inv [data-pick]').forEach((x) => { x.checked = picked.has(Number(x.dataset.pick)); }); syncPick(); };
+    $('#pall').onchange = (e) => { rows.forEach((r) => (e.target.checked ? picked.set(r.id, r) : picked.delete(r.id))); redraw(); };
+    $('#pclr').onclick = () => { picked.clear(); redraw(); };
+    $('#pqr').onclick = () => { qrState.items = []; picked.forEach(qrAdd); picked.clear(); location.hash = '#/qr'; };
+    $('#pbar').onclick = () => { labelState.items = []; picked.forEach(labelAdd); picked.clear(); location.hash = '#/labels'; };
+  }
   await draw(q);
 });
 
@@ -549,6 +619,11 @@ function qrAdd(row) {
   if (qrState.items.some((i) => i.type !== 'piece' && i.id === row.id)) return;
   qrState.items.push({ type: row.tracking === 'piece' ? 'product_pieces' : 'product', id: row.id, copies: 1, label: `${pname(row)} · ${row.sku}`, tracking: row.tracking, stock: row.in_stock });
 }
+function labelAdd(row) {
+  const type = row.tracking === 'piece' ? 'product_pieces' : 'product';
+  if (labelState.items.some((i) => i.type === type && i.id === row.id)) return;
+  labelState.items.push({ type, id: row.id, copies: 1, label: `${pname(row)} · ${row.sku}`, tracking: row.tracking });
+}
 route('qr', async () => {
   if (!can('labels')) throw new Error('You do not have permission to print labels');
   const tpls = await api('/label-templates');
@@ -556,10 +631,10 @@ route('qr', async () => {
   const saved = (() => { try { return JSON.parse(localStorage.getItem('ahs_qr_opts') || '{}'); } catch { return {}; } })();
   view.innerHTML = `<h1>QR stickers</h1>
     <p class="small muted">Prints on A4 — <b>20 stickers per sheet</b> (4 across × 5 down). Customers scan the QR to see the product; staff scan it to find it in the app. Print at <b>100% / Actual size</b>.</p>
-    <div class="row"><button class="btn primary" id="qadd">＋ Add product</button><button class="btn" id="qall">Add all in-stock products</button><span class="spacer"></span>${qrState.items.length ? '<button class="btn danger sm" id="qclr">Clear</button>' : ''}</div>
+    <div class="row"><button class="btn primary" id="qadd">＋ Choose products</button><button class="btn" id="qall">Add all in-stock products</button><span class="spacer"></span>${qrState.items.length ? '<button class="btn danger sm" id="qclr">Clear</button>' : ''}</div>
     <div class="list" id="qitems" style="margin-top:10px"></div>
     <div class="card">
-      <label class="check"><input type="checkbox" id="qprice" ${saved.price !== false ? 'checked' : ''}> Print price on sticker</label>
+      <label class="check"><input type="checkbox" id="qprice" ${saved.price !== false ? 'checked' : ''}> Print price (MRP, discount % and price after discount)</label>
       <label class="check"><input type="checkbox" id="qcut" ${saved.cut !== false ? 'checked' : ''}> Print cut lines (for plain paper)</label>
       <label>Start at sticker number (if part of a sheet is used)<input id="qstart" type="number" min="1" max="20" value="1" inputmode="numeric" style="max-width:120px"></label>
       <p id="qcount" class="small"></p>
@@ -584,7 +659,7 @@ route('qr', async () => {
     if (one) { const it = qrState.items[Number(one.dataset.one)]; it.copies = it.stock; draw(); }
   };
   $('#qstart').oninput = drawCount;
-  $('#qadd').onclick = async () => { const r = await pickProduct('Sticker for which product?'); if (r) { qrAdd(r); draw(); } };
+  $('#qadd').onclick = async () => { (await pickProducts('Stickers for which products?')).forEach(qrAdd); draw(); };
   $('#qall').onclick = async () => { (await api('/inventory?status=in')).forEach(qrAdd); draw(); };
   if ($('#qclr')) $('#qclr').onclick = () => { qrState.items = []; router(); };
   $('#qpdf').onclick = async () => {
@@ -599,11 +674,102 @@ route('qr', async () => {
   draw();
 });
 
+// ---------------- Import products from Excel ----------------
+const IMPORT_SAMPLE = 'SKU,Name,Category,Vendor,MRP,Discount %,Quantity\r\nSAMPLE-001,Brass Ganesha Idol,Statues,ABC Crafts,20000,20,5\r\n';
+
+/** CSV text → rows of cells (quotes, commas and line breaks inside quotes are handled). */
+function parseCsv(text) {
+  const s = text.replace(/^\uFEFF/, '');
+  const head = s.split(/\r?\n/, 1)[0];
+  const sep = [',', ';', '\t'].sort((a, b) => head.split(b).length - head.split(a).length)[0];
+  const rows = [[]];
+  let cell = '', quoted = false;
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (quoted) { if (c !== '"') cell += c; else if (s[i + 1] === '"') { cell += '"'; i++; } else quoted = false; }
+    else if (c === '"' && !cell) quoted = true;
+    else if (c === sep) { rows.at(-1).push(cell); cell = ''; }
+    else if (c === '\n' || c === '\r') { if (c === '\r' && s[i + 1] === '\n') i++; rows.at(-1).push(cell); cell = ''; rows.push([]); }
+    else cell += c;
+  }
+  rows.at(-1).push(cell);
+  return rows;
+}
+async function readSpreadsheet(file) {
+  if (file.size > 10e6) throw new Error('This file is larger than 10 MB');
+  if (/\.csv$/i.test(file.name)) return parseCsv(await file.text());
+  if (!/\.xlsx$/i.test(file.name)) throw new Error('Choose an Excel file (.xlsx) or a CSV file. For an old .xls file, use Save As → Excel Workbook (.xlsx) first.');
+  await loadScript('/vendor/read-excel-file.min.js');
+  const sheets = await window.readXlsxFile(file).catch(() => { throw new Error('This Excel file could not be read. Open it in Excel, save it again as .xlsx and retry.'); });
+  const used = sheets.find((x) => x.data.some((r) => r.some((c) => c != null)));
+  if (!used) throw new Error('This Excel file is empty');
+  return used.data;
+}
+
+route('import', async () => {
+  if (!can('manage_products')) throw new Error('You do not have permission to add products');
+  view.innerHTML = `${pageHead('Import Excel', 'Add or update many products from one sheet')}
+    <div class="card"><label>Excel (.xlsx) or CSV file<input type="file" id="xf" accept=".xlsx,.csv"></label>
+      <p class="small muted">The first sheet is read. It needs a heading row with <b>SKU</b>; it also understands Name, Category, Vendor, MRP, Discount %, Price, Cost, Quantity, HSN, GST, Material, Finish and Description, in any order.
+      A new SKU is added as a new product. An SKU you already have is updated, and its blank cells are left as they are.</p>
+      <button class="btn sm" id="xs">Download sample sheet</button></div>
+    <div id="xp"></div>`;
+  $('#xs').onclick = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([IMPORT_SAMPLE], { type: 'text/csv' })); a.download = 'airawat-products-sample.csv'; a.click(); };
+  const out = $('#xp');
+  let turn = 0;
+  $('#xf').onchange = async (e) => {
+    const file = e.target.files[0]; if (!file) return;
+    const mine = ++turn;
+    out.innerHTML = '<p class="empty">Reading the file…</p>';
+    let r;
+    try { const grid = await readSpreadsheet(file); r = await api('/products/import/preview', { method: 'POST', body: { grid } }); } catch (err) { if (mine === turn) out.innerHTML = `<div class="notice bad">${esc(err.message)}</div>`; return; }
+    if (mine === turn) show(r);
+    e.target.value = '';
+  };
+  function show(r) {
+    const by = (a) => r.rows.filter((x) => x.action === a);
+    const good = r.rows.filter((x) => !x.error), bad = by('error');
+    const stock = by('new').reduce((n, x) => n + (x.qty || 0), 0), skipped = r.rows.filter((x) => x.qty_ignored).length;
+    const TAG = { new: '<span class="pill">New</span>', update: '<span class="pill blue">Update</span>', error: '<span class="pill out">Problem</span>' };
+    out.innerHTML = `<div class="section-title"><h2>Check before saving</h2></div>
+      <p><b>${num(by('new').length)}</b> new · <b>${num(by('update').length)}</b> to update · <b>${num(bad.length)}</b> with a problem${bad.length ? ' (these are skipped)' : ''}</p>
+      ${r.ignored.length ? `<div class="notice small">Columns not used: ${r.ignored.map(esc).join(', ')}</div>` : ''}
+      ${skipped ? `<div class="notice small">Quantity is ignored for ${num(skipped)} product(s) you already have. Use Stock in for those, so stock is not counted twice.</div>` : ''}
+      <div class="panel"><div class="table-wrap"><table class="data-table"><thead><tr><th>Row</th><th></th><th>SKU / name</th><th>Vendor</th><th class="n">MRP</th><th class="n">Discount</th><th class="n">Price</th><th class="n">Opening stock</th></tr></thead><tbody>
+      ${[...bad, ...good].slice(0, 300).map((x) => `<tr><td>${x.row ?? ''}</td><td>${TAG[x.action]}</td><td style="min-width:170px"><b>${esc(x.name || x.current_name || '—')}</b><div class="sku">${esc(x.sku || '—')}</div>${x.error ? `<div class="small check-bad">${esc(x.error)}</div>` : ''}</td>
+        <td>${esc(x.vendor || '')}</td><td class="n">${x.mrp != null ? money(x.mrp) : ''}</td><td class="n">${x.discount != null ? x.discount + '%' : discountOf(x.mrp, x.selling_price) ? discountOf(x.mrp, x.selling_price) + '%' : ''}</td><td class="n">${x.selling_price != null ? money(x.selling_price) : ''}</td><td class="n">${x.qty != null ? num(x.qty) : ''}</td></tr>`).join('')}</tbody></table></div></div>
+      ${r.rows.length > 300 ? `<p class="small muted">Showing 300 of ${num(r.rows.length)} rows.</p>` : ''}
+      ${good.length ? `<form id="xc" class="card">${stock ? locSelect('location_id') : ''}<button class="btn primary">Save ${num(good.length)} product${good.length > 1 ? 's' : ''}${stock ? ` and ${num(stock)} in stock` : ''}</button></form>` : ''}`;
+    if (!good.length) return;
+    $('#xc').onsubmit = async (e) => {
+      e.preventDefault();
+      const btn = $('button', e.target), loc = Number(formData(e.target).location_id) || null;
+      btn.disabled = true;
+      let added = 0, updated = 0;
+      // small batches keep each request quick; a batch is saved completely or not at all
+      try {
+        for (let i = 0; i < good.length; i += 25) {
+          btn.textContent = `Saving ${num(i)} of ${num(good.length)}…`;
+          const x = await api('/products/import', { method: 'POST', body: { rows: good.slice(i, i + 25), location_id: loc, confirm: true } });
+          added += x.added; updated += x.updated;
+        }
+        facetCache = null;
+        out.innerHTML = `<div class="notice info"><b>Done.</b> ${num(added)} added, ${num(updated)} updated${bad.length ? `, ${num(bad.length)} skipped` : ''}. <a href="#/products">View products</a></div>`;
+        toast('Import finished');
+      } catch (err) {
+        out.insertAdjacentHTML('afterbegin', `<div class="notice bad">Stopped: ${esc(err.message)}. ${num(added + updated)} product(s) were saved before this. Fix the problem and import the same file again; saved products will not be duplicated.</div>`);
+        btn.textContent = 'Stopped: choose the file again';
+      }
+    };
+  }
+});
+
 // ---------------- More ----------------
 route('more', async () => {
   const it = (href, ic, t, sub, id = '') => `<a class="more-item" href="${href}"${id ? ` id="${id}"` : ''}><span class="more-ic">${ic}</span><div>${t}<small>${sub}</small></div><span class="arrow">›</span></a>`;
   view.innerHTML = `${pageHead('More', 'Tools and settings for your showroom')}<div class="more-grid">
     ${can('labels') ? it('#/qr', '▦', 'QR stickers', 'Print product labels, 20 per A4 sheet') : ''}
+    ${can('manage_products') ? it('#/import', '⇪', 'Import Excel', 'Add or update many products at once') : ''}
     ${it('#/find', '◫', 'Showroom catalogue', 'Browse products with photos')}
     ${it('#/scan', '▣', 'Scan QR / barcode', 'Find a product quickly')}
     ${can('quote') ? it('#/shortlists', '♡', 'Customer shortlists', 'Products your customers love') : ''}

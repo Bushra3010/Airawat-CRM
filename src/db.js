@@ -261,6 +261,8 @@ CREATE TABLE IF NOT EXISTS label_templates (
 ALTER TABLE products ADD COLUMN IF NOT EXISTS hsn text;
 ALTER TABLE products ADD COLUMN IF NOT EXISTS gst_rate double precision;
 ALTER TABLE products ADD COLUMN IF NOT EXISTS low_stock_at integer;
+-- MRP before discount; selling_price is the price after discount
+ALTER TABLE products ADD COLUMN IF NOT EXISTS mrp double precision;
 ALTER TABLE quotations ADD COLUMN IF NOT EXISTS customer_address text;
 ALTER TABLE quotations ADD COLUMN IF NOT EXISTS customer_gstin text;
 ALTER TABLE quotations ADD COLUMN IF NOT EXISTS customer_state text;

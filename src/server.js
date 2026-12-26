@@ -7,6 +7,8 @@ const catalog = require('./catalog');
 const pub = require('./public');
 const labels = require('./labels');
 const sales = require('./sales');
+const importer = require('./importer');
+const { checkPrices } = require('./pricing');
 const storage = require('./storage');
 const { nextCode, newToken, normaliseMfrBarcode, assertCodeFree, parseYouTube } = require('./codes');
 
@@ -131,6 +133,7 @@ function createApp({ db, uploadDir = path.join(__dirname, '..', 'data', 'uploads
   // ================= STAFF =================
   if (serveStatic) {
     app.use('/vendor/html5-qrcode.min.js', (req, res) => res.sendFile(path.join(path.dirname(require.resolve('html5-qrcode/package.json')), 'html5-qrcode.min.js')));
+    app.use('/vendor/read-excel-file.min.js', (req, res) => res.sendFile(path.join(path.dirname(require.resolve('read-excel-file/package.json')), 'bundle', 'read-excel-file.min.js')));
     app.use('/uploads', express.static(uploadDir, { maxAge: '7d' }));
     app.use(express.static(path.join(__dirname, '..', 'public'), { index: 'index.html' }));
   }
@@ -267,12 +270,13 @@ function createApp({ db, uploadDir = path.join(__dirname, '..', 'data', 'uploads
   // ---------- Product admin ----------
   const PRODUCT_FIELDS = ['sku', 'parent_id', 'variant_label', 'name', 'category', 'material', 'finish', 'length_cm', 'width_cm', 'height_cm', 'description', 'care', 'short_specs',
     'selling_price', 'cost_price', 'vendor', 'internal_notes', 'tracking', 'made_to_order', 'lead_time_days', 'mfr_barcode', 'public_enabled', 'public_show_price', 'active',
-    'hsn', 'gst_rate', 'low_stock_at'];
+    'hsn', 'gst_rate', 'low_stock_at', 'mrp'];
   async function cleanProduct(body, existing) {
     const out = {};
     for (const k of PRODUCT_FIELDS) if (k in body) out[k] = body[k] === '' ? null : body[k];
     for (const k of ['made_to_order', 'public_enabled', 'public_show_price', 'active']) if (k in out) out[k] = out[k] ? 1 : 0;
     if ('tracking' in out && !['sku', 'piece'].includes(out.tracking)) throw fail('Unknown tracking type');
+    if ('mrp' in out || 'selling_price' in out) checkPrices('mrp' in out ? out.mrp : existing && existing.mrp, 'selling_price' in out ? out.selling_price : existing && existing.selling_price);
     if ('mfr_barcode' in out) {
       out.mfr_barcode = normaliseMfrBarcode(out.mfr_barcode);
       await assertCodeFree(db, out.mfr_barcode, existing ? { type: 'product', id: existing.id } : {});
@@ -307,6 +311,12 @@ function createApp({ db, uploadDir = path.join(__dirname, '..', 'data', 'uploads
     const r = await db.one(...insertSql('products', data));
     return { id: r.id, internal_code: data.internal_code };
   }));
+  // Excel import: preview shows what each row will do and saves nothing; commit saves the confirmed rows.
+  api.post('/products/import/preview', need('manage_products'), wrap(async (req) => {
+    const { records, columns, ignored } = importer.parseGrid(req.body.grid);
+    return { columns, ignored, rows: await importer.plan(db, records) };
+  }));
+  api.post('/products/import', need('manage_products'), need('receive'), confirmed, wrap((req) => importer.commit(db, req.body.rows, { locationId: req.body.location_id, userId: uid(req) })));
   api.put('/products/:id', need('manage_products'), wrap(async (req) => {
     const existing = await db.one('SELECT * FROM products WHERE id = $1', [Number(req.params.id)]);
     if (!existing) throw fail('Product not found', 404);
@@ -662,7 +672,7 @@ function createApp({ db, uploadDir = path.join(__dirname, '..', 'data', 'uploads
 
   // ---------- Simple overview, invoices ----------
   api.get('/dashboard', need('view'), wrap((req) => sales.dashboard(db, req.query)));
-  api.get('/inventory', need('view'), wrap((req) => sales.inventory(db, req.query)));
+  api.get('/inventory', need('view'), wrap((req) => sales.inventory(db, req.query, { includeCost: can(req.user, 'view_cost') })));
   api.get('/invoices', need('invoice'), wrap((req) => sales.listInvoices(db, req.query)));
   api.post('/invoices', need('invoice'), wrap(async (req) => ({ id: await sales.createInvoice(db, req.body, uid(req)) })));
   api.get('/invoices/:id', need('invoice'), wrap((req) => sales.invoiceView(db, Number(req.params.id))));

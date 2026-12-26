@@ -253,7 +253,7 @@ async function productDetail(db, productId, { includeCost = false } = {}) {
   const out = {
     id: p.id, sku: p.sku, internal_code: p.internal_code, mfr_barcode: p.mfr_barcode, name: p.name, variant_label: p.variant_label, parent_id: p.parent_id,
     category: p.category, material: p.material, finish: p.finish, length_cm: p.length_cm, width_cm: p.width_cm, height_cm: p.height_cm,
-    dimensions: dims(p), description: p.description, care: p.care, short_specs: p.short_specs, selling_price: p.selling_price,
+    dimensions: dims(p), description: p.description, care: p.care, short_specs: p.short_specs, mrp: p.mrp, selling_price: p.selling_price,
     tracking: p.tracking, made_to_order: !!p.made_to_order, lead_time_days: p.lead_time_days,
     public_enabled: !!p.public_enabled, public_show_price: !!p.public_show_price, public_token: p.public_token,
     status_label: STATUS_LABEL[availability.status], availability, pieces, variants, reservations, incoming,
