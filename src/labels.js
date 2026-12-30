@@ -57,6 +57,7 @@ const MIN_QR_MODULE_MM = 0.33;
 const MIN_BAR_H_MM = 5;
 
 const DEFAULT_TEMPLATES = [
+  { name: 'A4 price tags — 99.1 × 67.7 mm (8 per sheet, 2 × 4)', layout: 'a4', width_mm: 99.1, height_mm: 67.7, cols: 2, rows: 4, margin_top_mm: 13.1, margin_left_mm: 4.65, gap_x_mm: 2.5, gap_y_mm: 0, dpi: 600 },
   { name: 'A4 QR stickers — 48.5 × 55 mm (20 per sheet, 4 × 5)', layout: 'a4', width_mm: 48.5, height_mm: 55, cols: 4, rows: 5, margin_top_mm: 6, margin_left_mm: 4.25, gap_x_mm: 2.5, gap_y_mm: 2.5, dpi: 600 },
   { name: 'A4 sheet — 63.5 × 38.1 mm (21 per sheet)', layout: 'a4', width_mm: 63.5, height_mm: 38.1, cols: 3, rows: 7, margin_top_mm: 15.15, margin_left_mm: 7.2, gap_x_mm: 2.5, gap_y_mm: 0, dpi: 600 },
   { name: 'A4 sheet — 99.1 × 38.1 mm (14 per sheet)', layout: 'a4', width_mm: 99.1, height_mm: 38.1, cols: 2, rows: 7, margin_top_mm: 15.15, margin_left_mm: 4.65, gap_x_mm: 2.5, gap_y_mm: 0, dpi: 600 },
@@ -117,6 +118,7 @@ async function labelData(db, { type, id }, opts, baseUrl, businessName) {
 /** Lay out one label. Returns primitives in mm (origin top-left) plus print-size checks. */
 function layoutLabel(data, tpl, opts = {}) {
   const content = opts.content || 'both';     // 'barcode' | 'qr' | 'both'
+  if (content === 'barcode' && data.price != null && tpl.width_mm >= 45 && tpl.height_mm >= 25) return layoutPriceTag(data, tpl);
   if (content === 'qr' && tpl.height_mm >= tpl.width_mm * 0.9) return layoutStacked(data, tpl);
   const w = tpl.width_mm, h = tpl.height_mm;
   const dpmm = tpl.dpi / 25.4;
@@ -206,6 +208,74 @@ function layoutLabel(data, tpl, opts = {}) {
   return { w, h, items, checks };
 }
 
+let measureDoc = null;
+/** Exact printed width (mm) of one line of Helvetica. */
+function textWidth(s, size, bold) {
+  measureDoc = measureDoc || new PDFDocument({ autoFirstPage: false });
+  return measureDoc.font(bold ? 'Helvetica-Bold' : 'Helvetica').fontSize(size).widthOfString(s) * PT_MM;
+}
+
+/**
+ * Price tag: shop name on a red badge, product, SKU, MRP and discount, a red rule,
+ * then the price as large as the tag allows above a full-width barcode.
+ */
+function layoutPriceTag(data, tpl) {
+  const w = tpl.width_mm, h = tpl.height_mm;
+  const dpmm = tpl.dpi / 25.4;
+  const snap = (mm) => Math.round(mm * dpmm) / dpmm;
+  const pad = Math.max(1.5, h * 0.045), innerW = w - 2 * pad;
+  const items = [], checks = { warnings: [] };
+  const pt = (mm) => mm / PT_MM;
+  // largest size (pt) up to maxMm tall at which the text fits the width
+  const fit = (s, maxMm, bold, width = innerW) => Math.min(pt(maxMm), (width * 0.99) / textWidth(s, 1, bold));
+  const line = (key, s, y, size, extra = {}) => items.push({ t: 'text', key, x: pad, y, w: innerW, size: +size.toFixed(2), text: s, lines: 1, ...extra });
+
+  // badge
+  const biz = data.business.toUpperCase();
+  const badgeH = h * 0.095, side = badgeH * 0.6;
+  const bizSize = fit(biz, badgeH * 0.68, true, innerW - 2 * side);
+  const bizW = textWidth(biz, bizSize, true);
+  items.push({ t: 'box', x: pad, y: pad, w: bizW + 2 * side, h: badgeH, r: badgeH * 0.45, red: true });
+  line('business', biz, pad + (badgeH - bizSize * PT_MM * 0.72) / 2, bizSize, { x: pad + side, w: bizW + side, bold: true, white: true });
+  let y = pad + badgeH + h * 0.022;
+
+  // product name: one line, or two smaller ones when it is long
+  const nameMm = h * 0.085;
+  const one = fit(data.name, nameMm, true);
+  if (one >= pt(nameMm) * 0.7) { line('name', data.name, y, one, { bold: true }); y += one * PT_MM * 1.12; }
+  else { const s = pt(nameMm) * 0.7; line('name', data.name, y, s, { bold: true, lines: 2 }); y += s * PT_MM * 1.2 * 2; }
+  const sku = `SKU: ${data.sku}${data.piece_code ? `  ·  ${data.piece_code}` : ''}`;
+  const skuSize = fit(sku, h * 0.056, false);
+  line('sku', sku, y, skuSize); y += skuSize * PT_MM * 1.2;
+  if (data.specs) { const s = fit(data.specs, h * 0.045, false); line('specs', data.specs, y, s); y += s * PT_MM * 1.2; }
+  if (data.discount) {
+    const m = `MRP ${fmtPrice(data.mrp)}  -${data.discount}%`, s = fit(m, h * 0.066, true);
+    line('mrp', m, y, s, { bold: true }); y += s * PT_MM * 1.15;
+  }
+  y += h * 0.008;
+  const rule = Math.max(0.3, h * 0.007);
+  items.push({ t: 'box', x: pad, y, w: innerW, h: rule, red: true });
+  y += rule;
+
+  // barcode, anchored to the bottom
+  const { bars, modules } = code128Bars(data.barcode);
+  const xDots = Math.floor((innerW * dpmm) / (modules + 20));   // 10-module quiet zone each side
+  const X = xDots / dpmm;
+  const hrSize = Math.max(5, pt(h * 0.052)), hrH = hrSize * PT_MM * 1.05;
+  const barH = Math.max(MIN_BAR_H_MM, h * 0.2);
+  const by = snap(h - pad * 0.8 - hrH - barH), bx = snap((w - modules * X) / 2);
+  for (const b of bars) items.push({ t: 'rect', x: bx + b.x * X, y: by, w: b.w * X, h: barH, barcode: true });
+  line('code', data.barcode, by + barH + hrSize * PT_MM * 0.12, hrSize, { align: 'center', hr: true });
+  checks.barcode = { value: data.barcode, modules, x_mm: +X.toFixed(4), x_dots: xDots, width_mm: +(modules * X).toFixed(2), height_mm: +barH.toFixed(2), x: bx, y: by, quiet_mm: +(10 * X).toFixed(2) };
+  if (xDots < 1 || X < MIN_X_MM - 0.001) checks.warnings.push(`Barcode bars are ${X.toFixed(3)} mm wide (minimum ${MIN_X_MM} mm) — scanners may fail; use a wider label`);
+
+  // price fills what is left between the rule and the barcode (digits are 0.72 em tall, the comma hangs 0.15 em below)
+  const room = by - y, price = fmtPrice(data.price);
+  const size = fit(price, room / 1.1, true, innerW * 0.94);
+  line('price', price, y + (room - size * PT_MM * 0.88) / 2, size, { align: 'center', bold: true, heavy: true });
+  return { w, h, items, checks };
+}
+
 /**
  * Tall sticker (e.g. 4 × 5 on A4): shop name on top, a large QR in the middle,
  * then name, SKU / piece ID and price, all centred.
@@ -291,9 +361,11 @@ function renderPdf(labels, tpl, { outline = false, compress = true } = {}) {
       if (outline) doc.save().lineWidth(0.3).strokeColor('#bbbbbb').roundedRect(ox * PT, oy * PT, lab.w * PT, lab.h * PT, 4).stroke().restore();
       for (const it of lab.items) {
         if (it.t === 'rect') { doc.rect((ox + it.x) * PT, (oy + it.y) * PT, it.w * PT, it.h * PT).fill('#000000'); continue; }
+        if (it.t === 'box') { doc.roundedRect((ox + it.x) * PT, (oy + it.y) * PT, it.w * PT, it.h * PT, (it.r || 0) * PT).fill('#d8101f'); continue; }
         const font = it.mono ? 'Courier' : it.bold ? 'Helvetica-Bold' : 'Helvetica';
-        doc.font(font).fontSize(it.size).fillColor(it.brand ? '#c8102e' : '#000000')
-          .text(it.text, (ox + it.x) * PT, (oy + it.y) * PT, { width: it.w * PT, height: it.size * 1.25 * it.lines + 1, ellipsis: true, lineGap: 0, align: it.align || 'left', lineBreak: it.lines > 1 });
+        if (it.heavy) doc.lineWidth(it.size * 0.03).lineJoin('round').strokeColor('#000000');   // extra-bold price
+        doc.font(font).fontSize(it.size).fillColor(it.white ? '#ffffff' : it.brand ? '#c8102e' : '#000000')
+          .text(it.text, (ox + it.x) * PT, (oy + it.y) * PT, { width: it.w * PT, height: it.size * 1.25 * it.lines + 1, ellipsis: true, lineGap: 0, align: it.align || 'left', lineBreak: it.lines > 1, ...(it.heavy ? { fill: true, stroke: true } : {}) });
       }
     });
     if (!labels.length) doc.addPage({ size, margin: 0 });
@@ -309,10 +381,11 @@ function renderZpl(datas, tpl, opts) {
     const lab = layoutLabel(data, tpl, opts);
     const out = ['^XA', '^CI28', `^PW${d(tpl.width_mm)}`, `^LL${d(tpl.height_mm)}`];
     for (const it of lab.items) {
+      if (it.t === 'box') { const bh = Math.max(1, d(it.h)); out.push(`^FO${d(it.x)},${d(it.y)}^GB${d(it.w)},${bh},${bh},B,${it.r ? 6 : 0}^FS`); continue; }
       if (it.t !== 'text' || it.hr) continue;
       const fh = Math.max(12, Math.round(it.size * PT_MM * dpmm));
       const clean = it.text.replace(/[\^~]/g, ' ');
-      out.push(`^FO${d(it.x)},${d(it.y)}^A0N,${fh},${fh}^FB${d(it.w)},${it.lines},0,L^FD${clean}^FS`);
+      out.push(`^FO${d(it.x)},${d(it.y)}^A0N,${fh},${fh}^FB${d(it.w)},${it.lines},0,${it.align === 'center' ? 'C' : 'L'}${it.white ? '^FR' : ''}^FD${clean}^FS`);
     }
     if (lab.checks.barcode) {
       const b = lab.checks.barcode;

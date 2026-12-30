@@ -794,19 +794,19 @@ route('labels', async (_, params) => {
     }
     history.replaceState(null, '', '#/labels');
   }
-  const saved = (() => { try { return JSON.parse(localStorage.getItem('ahs_label_opts') || '{}'); } catch { return {}; } })();
+  const saved = (() => { try { return JSON.parse(localStorage.getItem('ahs_label_opts2') || '{}'); } catch { return {}; } })();
   view.innerHTML = `<h1>Barcode &amp; QR labels</h1>
     <p class="small muted">Internal codes are Code 128 / QR identifiers for this business only — they are not GS1/EAN retail barcodes. Purchase cost and margin are never printed.</p>
     <form id="la" class="row"><input name="code" placeholder="Scan / type code, SKU or search name" style="flex:1"><button class="btn">Add</button><button type="button" class="btn primary" id="lmany">Choose products</button></form>
     <div class="list" id="litems" style="margin-top:10px"></div>
     <div class="card"><label>Label size<select id="tpl">${tpls.map((t) => `<option value="${t.id}" ${saved.template_id === t.id ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select></label>
-      <div class="grid2"><label>Codes<select id="content"><option value="both">Barcode + QR</option><option value="barcode">Barcode only</option><option value="qr">QR only</option></select></label>
+      <div class="grid2"><label>Codes<select id="content"><option value="barcode">Price tag: big price + barcode</option><option value="both">Barcode + QR</option><option value="qr">QR only</option></select></label>
       <label id="startw">Start at label #<input id="start" type="number" min="1" value="1"></label></div>
       <label class="check"><input type="checkbox" id="price"> Print price (MRP, discount % and price after discount)</label>
       <label class="check"><input type="checkbox" id="specs"> Print short specifications</label>
       <label class="check"><input type="checkbox" id="pid" checked> Print piece ID on piece labels</label>
       <label class="check"><input type="checkbox" id="mfr"> Use manufacturer barcode where one exists</label>
-      <label class="check"><input type="checkbox" id="outline"> Draw label outlines (alignment test)</label>
+      <label class="check"><input type="checkbox" id="outline" checked> Print border / cut lines (untick for ready-cut sticker sheets)</label>
       <div class="actions"><button class="btn" id="chk">Check print size</button><button class="btn primary" id="pdf">Open PDF</button><button class="btn" id="zpl">Download ZPL (Zebra)</button></div>
       <div id="checks"></div></div>
     ${can('manage_settings') ? `<details class="card"><summary><b>Add a label size</b></summary><form id="nt"><label>Name<input name="name" required></label>
@@ -814,8 +814,8 @@ route('labels', async (_, params) => {
       <label>Width mm<input name="width_mm" type="number" step="0.1" required></label><label>Height mm<input name="height_mm" type="number" step="0.1" required></label>
       <label>Columns<input name="cols" type="number"></label><label>Rows<input name="rows" type="number"></label><label>Top margin mm<input name="margin_top_mm" type="number" step="0.1"></label><label>Left margin mm<input name="margin_left_mm" type="number" step="0.1"></label>
       <label>Gap across mm<input name="gap_x_mm" type="number" step="0.1"></label><label>Gap down mm<input name="gap_y_mm" type="number" step="0.1"></label></div><button class="btn primary" style="margin-top:8px">Save size</button></form></details>` : ''}`;
-  if (!saved.template_id) {   // first use: a size wide enough for a barcode that scans
-    const wide = tpls.find((t) => t.layout === 'a4' && t.width_mm >= 60);
+  if (!saved.template_id) {   // first use: the 8-per-sheet price tag
+    const wide = tpls.find((t) => t.layout === 'a4' && t.cols === 2 && t.rows === 4) || tpls.find((t) => t.layout === 'a4' && t.width_mm >= 60);
     if (wide) $('#tpl').value = wide.id;
   }
   if (saved.content) $('#content').value = saved.content;
@@ -845,7 +845,7 @@ route('labels', async (_, params) => {
   };
   const body = () => {
     const o = { template_id: Number($('#tpl').value), content: $('#content').value, show_price: $('#price').checked, show_specs: $('#specs').checked, show_piece_id: $('#pid').checked, use_mfr: $('#mfr').checked, outline: $('#outline').checked, start_at: Number($('#start').value) || 1 };
-    try { localStorage.setItem('ahs_label_opts', JSON.stringify({ template_id: o.template_id, content: o.content, price: o.show_price, specs: o.show_specs, mfr: o.use_mfr })); } catch { /* ignore */ }
+    try { localStorage.setItem('ahs_label_opts2', JSON.stringify({ template_id: o.template_id, content: o.content, price: o.show_price, specs: o.show_specs, mfr: o.use_mfr })); } catch { /* ignore */ }
     return { ...o, items: labelState.items.map(({ type, id, copies }) => ({ type, id, copies })) };
   };
   $('#chk').onclick = async () => {

@@ -298,7 +298,7 @@ route('products', async (_, params) => {
       <a class="btn" href="#/scan" aria-label="Scan QR" title="Scan QR / barcode">▣ Scan</a>
       ${can('view_cost') ? `<select id="psort" class="sortsel" aria-label="Sort products"><option value="sku">Sort: SKU</option><option value="vendor" ${sort === 'vendor' ? 'selected' : ''}>Sort: Vendor</option></select>` : ''}</div>
     ${can('labels') ? `<div class="pickline"><label class="check"><input type="checkbox" id="pall"> Select all</label><span id="pickn" class="small muted">Tick products to print their stickers together</span>
-      <span id="pickact" hidden><button class="btn sm primary" id="pqr">Print stickers</button> <button class="btn sm" id="pbar">Barcode labels</button> <button class="btn sm" id="pclr">Clear</button></span></div>` : ''}
+      <span id="pickact" hidden><button class="btn sm primary" id="pbar">Price tags (barcode)</button> <button class="btn sm" id="pqr">QR stickers</button> <button class="btn sm" id="pclr">Clear</button></span></div>` : ''}
     <div id="inv" class="panel"><div class="empty">Loading…</div></div>`;
   let rows = [];
   const syncPick = () => {
