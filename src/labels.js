@@ -61,7 +61,7 @@ const DEFAULT_TEMPLATES = [
   { name: 'A4 QR stickers — 48.5 × 55 mm (20 per sheet, 4 × 5)', layout: 'a4', width_mm: 48.5, height_mm: 55, cols: 4, rows: 5, margin_top_mm: 6, margin_left_mm: 4.25, gap_x_mm: 2.5, gap_y_mm: 2.5, dpi: 600 },
   { name: 'A4 sheet — 63.5 × 38.1 mm (21 per sheet)', layout: 'a4', width_mm: 63.5, height_mm: 38.1, cols: 3, rows: 7, margin_top_mm: 15.15, margin_left_mm: 7.2, gap_x_mm: 2.5, gap_y_mm: 0, dpi: 600 },
   { name: 'A4 sheet — 99.1 × 38.1 mm (14 per sheet)', layout: 'a4', width_mm: 99.1, height_mm: 38.1, cols: 2, rows: 7, margin_top_mm: 15.15, margin_left_mm: 4.65, gap_x_mm: 2.5, gap_y_mm: 0, dpi: 600 },
-  { name: 'A4 sheet — 38.1 × 21.2 mm (65 per sheet, QR recommended)', layout: 'a4', width_mm: 38.1, height_mm: 21.2, cols: 5, rows: 13, margin_top_mm: 10.7, margin_left_mm: 4.65, gap_x_mm: 2.5, gap_y_mm: 0, dpi: 600 },
+  { name: 'A4 small price tags — 38.1 × 21.2 mm (65 per sheet)', layout: 'a4', width_mm: 38.1, height_mm: 21.2, cols: 5, rows: 13, margin_top_mm: 10.7, margin_left_mm: 4.65, gap_x_mm: 2.5, gap_y_mm: 0, dpi: 600 },
   { name: 'Thermal roll — 50 × 25 mm (203 dpi, barcode or QR)', layout: 'thermal', width_mm: 50, height_mm: 25, dpi: 203 },
   { name: 'Thermal roll — 75 × 50 mm (203 dpi)', layout: 'thermal', width_mm: 75, height_mm: 50, dpi: 203 },
   { name: 'Thermal roll — 100 × 50 mm (300 dpi)', layout: 'thermal', width_mm: 100, height_mm: 50, dpi: 300 },
@@ -118,7 +118,7 @@ async function labelData(db, { type, id }, opts, baseUrl, businessName) {
 /** Lay out one label. Returns primitives in mm (origin top-left) plus print-size checks. */
 function layoutLabel(data, tpl, opts = {}) {
   const content = opts.content || 'both';     // 'barcode' | 'qr' | 'both'
-  if (content === 'barcode' && data.price != null && tpl.width_mm >= 45 && tpl.height_mm >= 25) return layoutPriceTag(data, tpl);
+  if (content === 'barcode' && data.price != null && tpl.width_mm >= 35 && tpl.height_mm >= 20) return layoutPriceTag(data, tpl);
   if (content === 'qr' && tpl.height_mm >= tpl.width_mm * 0.9) return layoutStacked(data, tpl);
   const w = tpl.width_mm, h = tpl.height_mm;
   const dpmm = tpl.dpi / 25.4;
@@ -223,7 +223,13 @@ function layoutPriceTag(data, tpl) {
   const w = tpl.width_mm, h = tpl.height_mm;
   const dpmm = tpl.dpi / 25.4;
   const snap = (mm) => Math.round(mm * dpmm) / dpmm;
-  const pad = Math.max(1.5, h * 0.045), innerW = w - 2 * pad;
+  // Share of the tag height for each part. Small tags (65 per sheet) use tighter spacing and
+  // relatively larger, bolder small print, so it is still readable on paper.
+  const small = h < 30;
+  const k = small
+    ? { pad: 0.036, badge: 0.095, biz: 0.78, gap: 0.012, name: 0.098, sku: 0.078, mrp: 0.095, code: 0.065, bar: 0.2, lead: 1 }
+    : { pad: 0.045, badge: 0.095, biz: 0.68, gap: 0.022, name: 0.085, sku: 0.056, mrp: 0.066, code: 0.052, bar: 0.2, lead: 1.15 };
+  const pad = small ? h * k.pad : Math.max(1.5, h * k.pad), innerW = w - 2 * pad;
   const items = [], checks = { warnings: [] };
   const pt = (mm) => mm / PT_MM;
   // largest size (pt) up to maxMm tall at which the text fits the width
@@ -232,25 +238,25 @@ function layoutPriceTag(data, tpl) {
 
   // badge
   const biz = data.business.toUpperCase();
-  const badgeH = h * 0.095, side = badgeH * 0.6;
-  const bizSize = fit(biz, badgeH * 0.68, true, innerW - 2 * side);
+  const badgeH = h * k.badge, side = badgeH * 0.6;
+  const bizSize = fit(biz, badgeH * k.biz, true, innerW - 2 * side);
   const bizW = textWidth(biz, bizSize, true);
   items.push({ t: 'box', x: pad, y: pad, w: bizW + 2 * side, h: badgeH, r: badgeH * 0.45, red: true });
   line('business', biz, pad + (badgeH - bizSize * PT_MM * 0.72) / 2, bizSize, { x: pad + side, w: bizW + side, bold: true, white: true });
-  let y = pad + badgeH + h * 0.022;
+  let y = pad + badgeH + h * k.gap;
 
   // product name: one line, or two smaller ones when it is long
-  const nameMm = h * 0.085;
+  const nameMm = h * k.name;
   const one = fit(data.name, nameMm, true);
-  if (one >= pt(nameMm) * 0.7) { line('name', data.name, y, one, { bold: true }); y += one * PT_MM * 1.12; }
+  if (one >= pt(nameMm) * 0.7 || small) { const s = Math.max(one, pt(nameMm) * 0.7); line('name', data.name, y, s, { bold: true }); y += s * PT_MM * k.lead; }
   else { const s = pt(nameMm) * 0.7; line('name', data.name, y, s, { bold: true, lines: 2 }); y += s * PT_MM * 1.2 * 2; }
   const sku = `SKU: ${data.sku}${data.piece_code ? `  ·  ${data.piece_code}` : ''}`;
-  const skuSize = fit(sku, h * 0.056, false);
-  line('sku', sku, y, skuSize); y += skuSize * PT_MM * 1.2;
-  if (data.specs) { const s = fit(data.specs, h * 0.045, false); line('specs', data.specs, y, s); y += s * PT_MM * 1.2; }
+  const skuSize = fit(sku, h * k.sku, small);
+  line('sku', sku, y, skuSize, { bold: small }); y += skuSize * PT_MM * (small ? k.lead : 1.2);
+  if (data.specs && !small) { const s = fit(data.specs, h * 0.045, false); line('specs', data.specs, y, s); y += s * PT_MM * 1.2; }
   if (data.discount) {
-    const m = `MRP ${fmtPrice(data.mrp)}  -${data.discount}%`, s = fit(m, h * 0.066, true);
-    line('mrp', m, y, s, { bold: true }); y += s * PT_MM * 1.15;
+    const m = `MRP ${fmtPrice(data.mrp)}  -${data.discount}%`, s = fit(m, h * k.mrp, true);
+    line('mrp', m, y, s, { bold: true }); y += s * PT_MM * (small ? 0.95 : k.lead);
   }
   y += h * 0.008;
   const rule = Math.max(0.3, h * 0.007);
@@ -259,11 +265,12 @@ function layoutPriceTag(data, tpl) {
 
   // barcode, anchored to the bottom
   const { bars, modules } = code128Bars(data.barcode);
-  const xDots = Math.floor((innerW * dpmm) / (modules + 20));   // 10-module quiet zone each side
+  // 10-module quiet zone each side; on small tags the side margin is part of it
+  const xDots = Math.floor(((small ? w - 1 : innerW) * dpmm) / (modules + 20));
   const X = xDots / dpmm;
-  const hrSize = Math.max(5, pt(h * 0.052)), hrH = hrSize * PT_MM * 1.05;
-  const barH = Math.max(MIN_BAR_H_MM, h * 0.2);
-  const by = snap(h - pad * 0.8 - hrH - barH), bx = snap((w - modules * X) / 2);
+  const hrSize = small ? pt(h * k.code) : Math.max(5, pt(h * k.code)), hrH = hrSize * PT_MM * 1.05;
+  const barH = Math.max(MIN_BAR_H_MM, h * k.bar);
+  const by = snap(h - pad * (small ? 0.5 : 0.8) - hrH - barH), bx = snap((w - modules * X) / 2);
   for (const b of bars) items.push({ t: 'rect', x: bx + b.x * X, y: by, w: b.w * X, h: barH, barcode: true });
   line('code', data.barcode, by + barH + hrSize * PT_MM * 0.12, hrSize, { align: 'center', hr: true });
   checks.barcode = { value: data.barcode, modules, x_mm: +X.toFixed(4), x_dots: xDots, width_mm: +(modules * X).toFixed(2), height_mm: +barH.toFixed(2), x: bx, y: by, quiet_mm: +(10 * X).toFixed(2) };
@@ -271,7 +278,7 @@ function layoutPriceTag(data, tpl) {
 
   // price fills what is left between the rule and the barcode (digits are 0.72 em tall, the comma hangs 0.15 em below)
   const room = by - y, price = fmtPrice(data.price);
-  const size = fit(price, room / 1.1, true, innerW * 0.94);
+  const size = fit(price, room / (small ? 0.98 : 1.1), true, innerW * 0.94);
   line('price', price, y + (room - size * PT_MM * 0.88) / 2, size, { align: 'center', bold: true, heavy: true });
   return { w, h, items, checks };
 }

@@ -814,8 +814,8 @@ route('labels', async (_, params) => {
       <label>Width mm<input name="width_mm" type="number" step="0.1" required></label><label>Height mm<input name="height_mm" type="number" step="0.1" required></label>
       <label>Columns<input name="cols" type="number"></label><label>Rows<input name="rows" type="number"></label><label>Top margin mm<input name="margin_top_mm" type="number" step="0.1"></label><label>Left margin mm<input name="margin_left_mm" type="number" step="0.1"></label>
       <label>Gap across mm<input name="gap_x_mm" type="number" step="0.1"></label><label>Gap down mm<input name="gap_y_mm" type="number" step="0.1"></label></div><button class="btn primary" style="margin-top:8px">Save size</button></form></details>` : ''}`;
-  if (!saved.template_id) {   // first use: the 8-per-sheet price tag
-    const wide = tpls.find((t) => t.layout === 'a4' && t.cols === 2 && t.rows === 4) || tpls.find((t) => t.layout === 'a4' && t.width_mm >= 60);
+  if (!saved.template_id) {   // first use: the 65-per-sheet price tag
+    const wide = tpls.find((t) => t.layout === 'a4' && t.cols === 5 && t.rows === 13) || tpls.find((t) => t.layout === 'a4' && t.width_mm >= 60);
     if (wide) $('#tpl').value = wide.id;
   }
   if (saved.content) $('#content').value = saved.content;

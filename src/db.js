@@ -309,6 +309,7 @@ WHERE EXISTS (SELECT 1 FROM label_templates) AND NOT EXISTS (SELECT 1 FROM label
 INSERT INTO label_templates (name, layout, width_mm, height_mm, cols, rows, margin_top_mm, margin_left_mm, gap_x_mm, gap_y_mm, dpi)
 SELECT 'A4 price tags — 99.1 × 67.7 mm (8 per sheet, 2 × 4)', 'a4', 99.1, 67.7, 2, 4, 13.1, 4.65, 2.5, 0, 600
 WHERE EXISTS (SELECT 1 FROM label_templates) AND NOT EXISTS (SELECT 1 FROM label_templates WHERE cols = 2 AND rows = 4 AND layout = 'a4');
+UPDATE label_templates SET name = 'A4 small price tags — 38.1 × 21.2 mm (65 per sheet)' WHERE name = 'A4 sheet — 38.1 × 21.2 mm (65 per sheet, QR recommended)';
 `;
 
 const TABLES = ['settings', 'users', 'sessions', 'login_failures', 'locations', 'code_sequences', 'products', 'pieces', 'photos', 'stock_balances', 'shortlists', 'quotations',

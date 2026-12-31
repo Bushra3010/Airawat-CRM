@@ -91,14 +91,15 @@ test('price tag: 8 per A4 sheet, price is the largest text, everything stays ins
   const base = { business: 'Airawat Handicraft', barcode: 'AHP-000006', qr: 'https://x.test/p/a', piece_code: null, specs: null };
   for (const d of [{ name: 'Lamp Stool', sku: '07LAMP000W/M/201226', mrp: 4000, discount: 25, price: 3000 },
     { name: 'Hand Carved Sheesham Wood Corner Shelf with Four Tiers and Brass Inlay Work', sku: '06WAT24"00/M/MI201226', mrp: 1250000, discount: 12.5, price: 1093750 }, { name: 'Plain', sku: 'A', price: 50 }]) {
-    for (const size of (await manager.get('/label-templates')).body.filter((x) => x.width_mm >= 45 && x.height_mm >= 25)) {
+    for (const size of (await manager.get('/label-templates')).body.filter((x) => x.width_mm >= 35 && x.height_mm >= 20)) {
       const lay = labels.layoutLabel({ ...base, ...d }, size, { content: 'barcode' });
       const texts = lay.items.filter((i) => i.t === 'text'), price = texts.find((i) => i.key === 'price');
       assert.ok(texts.every((i) => i === price || i.size < price.size), `${size.name}: price is largest`);
       const bar = lay.checks.barcode;
       assert.ok(price.y + price.size * 0.3528 * 0.85 <= bar.y + 0.01, `${size.name}: price clears the barcode`);
       for (const i of lay.items) assert.ok(i.x >= 0 && i.y >= 0 && i.x + i.w <= size.width_mm + 0.01 && i.y <= size.height_mm, `${size.name}: ${i.key || i.t} inside`);
-      if (size.cols === 2 && size.rows === 4) assert.deepEqual(lay.checks.warnings, []);
+      if (size.layout === 'a4') assert.deepEqual(lay.checks.warnings, [], `${size.name}: barcode is wide enough to scan`);
+      if (size.cols === 5 && size.rows === 13 && d.name === 'Lamp Stool') assert.ok(price.size >= 14, `price is ${price.size} pt on the 65-per-sheet tag`);
     }
   }
 });
